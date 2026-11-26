@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="vi" data-prism="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Context Window · Obsidian Earth</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg?v=earth2">
+  <script src="/preload.js"></script>
+  <link id="main-css" rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="bg-layer" class="bg-layer" aria-hidden="true"></div>
+  <div id="prism-mesh" class="prism-mesh" aria-hidden="true"></div>
+
+  <!-- Mini Bar Mode (?view=mini or /mini) -->
+  <div id="mini-bar" class="mini-bar hidden" aria-label="Context Window Mini Bar">
+    <div class="mini-row">
+      <span id="mini-dot" class="live-dot" title="Live"></span>
+      <span id="mini-model" class="mini-model">—</span>
+      <div id="mini-track" class="mini-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="mini-bar-cached" class="bar-seg bar-cached" style="width: 0%"></div>
+        <div id="mini-bar-fresh" class="bar-seg bar-fresh" style="width: 0%"></div>
+      </div>
+      <span id="mini-pct" class="mini-pct">0.0%</span>
+      <span id="mini-ratio" class="mini-ratio">0 / 1M</span>
+      <span id="mini-cache" class="mini-cache" title="Cache Hit">C 0%</span>
+      <button id="mini-theme-btn" type="button" class="icon-btn mini-btn" title="Đổi chủ đề Obsidian Earth">◐</button>
+      <a id="mini-expand-btn" href="/" target="_blank" rel="noopener noreferrer" class="icon-btn mini-btn" title="Mở giao diện đầy đủ">↗</a>
+    </div>
+    <div class="mini-row mini-quota-row">
+      <div class="mini-q-item" title="5h Quota">
+        <span class="mini-q-label">5h</span>
+        <div id="mini-5h-track" class="mini-track mini-q-track">
+          <div id="mini-5h-fill" class="bar-seg bar-cached" style="width: 0%"></div>
+        </div>
+        <span id="mini-5h-pct" class="mini-q-pct">100%</span>
+        <span id="mini-5h-reset" class="mini-q-reset">—</span>
+      </div>
+      <span class="mini-q-sep" aria-hidden="true">·</span>
+      <div class="mini-q-item" title="Weekly Quota">
+        <span class="mini-q-label">7d</span>
+        <div id="mini-7d-track" class="mini-track mini-q-track">
+          <div id="mini-7d-fill" class="bar-seg bar-fresh" style="width: 0%"></div>
+        </div>
+        <span id="mini-7d-pct" class="mini-q-pct">100%</span>
+        <span id="mini-7d-reset" class="mini-q-reset">—</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full Auxiliary Pane / Dashboard -->
+  <div id="app" class="app">
+    <header class="header">
+      <div class="header-top">
+        <div class="title-wrap">
+          <span class="prism-gem" aria-hidden="true"></span>
+          <h1 class="title">Context Window</h1>
+          <span id="live-pill" class="live-pill" role="status" title="Tự động cập nhật">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span id="live-label">Live</span>
+          </span>
+        </div>
+        <div class="header-actions">
+          <div id="theme-dots" class="theme-dots" role="group" aria-label="Theme">
+            <button type="button" class="theme-auto-btn active" data-theme="auto" title="Theo hệ thống / Antigravity">Auto</button>
+            <button type="button" class="theme-dot" data-theme="light" title="Sáng · Ấm"></button>
+            <button type="button" class="theme-dot" data-theme="midnight" title="Nâu Đen · Vàng Bạch Kim (Mệnh Thổ)"></button>
+          </div>
+          <button id="btn-open-mini" type="button" class="ghost-btn" title="Mở cửa sổ nổi Mini Bar (http://127.0.0.1:47890/mini)">Mini</button>
+          <button id="btn-lang" type="button" class="ghost-btn" title="Đổi ngôn ngữ / Switch language">VI</button>
+          <button id="btn-settings" type="button" class="icon-btn" aria-expanded="false" aria-controls="settings-panel" title="Tùy chỉnh giới hạn & hình nền">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.2"/>
+              <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="conv-meta" class="conv-meta">
+        <span id="model-badge" class="model-badge">—</span>
+        <span id="conv-id-chip" class="mono-chip hidden" title="Conversation ID"></span>
+        <span id="plan-badge" class="plan-badge" title="Mốc tham chiếu gói tài khoản (đặt trong Cài đặt)">Google AI Pro</span>
+        <div class="view-switcher" role="tablist" aria-label="Scope">
+          <button type="button" role="tab" id="view-tab-5h" class="view-tab active" aria-selected="true" data-i18n="view5h">Hạn mức 5h</button>
+          <button type="button" role="tab" id="view-tab-7d" class="view-tab" aria-selected="false" data-i18n="view7d">Hạn mức tuần</button>
+        </div>
+      </div>
+
+      <section id="settings-panel" class="card settings-panel hidden" aria-label="Settings">
+        <!-- Plan selector (available in Settings across all tabs) -->
+        <div id="settings-plan" class="settings-scope">
+          <div class="settings-row">
+            <span class="settings-label" data-i18n="planLabel">Gói tài khoản (chọn theo Models &amp; Usage — plugin không tự đọc được):</span>
+            <div class="preset-group" id="plan-presets">
+              <button type="button" class="preset-btn" data-plan="free">Free</button>
+              <button type="button" class="preset-btn" data-plan="plus">Google AI Plus</button>
+              <button type="button" class="preset-btn" data-plan="pro">Google AI Pro</button>
+              <button type="button" class="preset-btn" data-plan="ultra">Google AI Ultra</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Settings for 5h Rolling -->
+        <div id="settings-5h" class="settings-scope">
+          <div class="settings-row">
+            <span class="settings-label" data-i18n="r5SyncLabel">Đồng bộ "Resets in" (theo Usage):</span>
+            <div class="r5-sync-group">
+              <input id="r5-sync-h" type="number" min="0" max="5" placeholder="h" title="Giờ còn lại">
+              <span class="muted">h</span>
+              <input id="r5-sync-m" type="number" min="0" max="59" placeholder="m" title="Phút còn lại">
+              <span class="muted">m</span>
+              <button id="r5-sync-btn" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+              <button id="r5-just-reset" type="button" class="ghost-btn small-btn" title="Bắt đầu chu kỳ 5h mới từ lúc này (0%)" data-i18n="justResetBtn">Mới reset</button>
+              <button id="r5-sync-clear" type="button" class="ghost-btn small-btn" title="Quay về trượt 5h tự động" data-i18n="resetBtn">Mặc định</button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <span class="settings-label" data-i18n="calLabel">Đối chiếu theo "% left" trên Usage:</span>
+            <div class="r5-sync-group">
+              <input id="r5-cal-left" type="number" min="0" max="99" placeholder="85" title="% left hiện tại">
+              <span class="muted">% left</span>
+              <button id="r5-cal-btn" type="button" class="small-btn" data-i18n="calBtn">Đối chiếu</button>
+              <button id="r5-cal-clear" type="button" class="ghost-btn small-btn hidden" data-i18n="clearBtn">Xóa</button>
+            </div>
+            <span id="r5-cal-status" class="muted hidden" style="font-size:10.5px;"></span>
+          </div>
+
+          <div class="settings-row">
+            <span class="settings-label" data-i18n="r5RefLabel">Mốc tham chiếu 5h (Input mới + Output):</span>
+            <div class="preset-group" id="r5-presets">
+              <button type="button" class="preset-btn" data-target="1000000">1M</button>
+              <button type="button" class="preset-btn" data-target="5000000">5M</button>
+              <button type="button" class="preset-btn" data-target="10000000">10M</button>
+              <button type="button" class="preset-btn" data-target="25000000">25M</button>
+              <button type="button" class="preset-btn" data-target="50000000">50M</button>
+            </div>
+            <div class="custom-limit-row">
+              <input id="r5-custom-target-input" type="number" min="10000" step="100000" placeholder="Custom tokens">
+              <button id="r5-apply-target" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Settings for Weekly Limit -->
+        <div id="settings-7d" class="settings-scope hidden">
+          <div class="settings-row">
+            <span class="settings-label" data-i18n="w7SyncLabel">Đồng bộ "Resets in" tuần (theo Usage):</span>
+            <div class="r5-sync-group">
+              <input id="w7-sync-d" type="number" min="0" max="7" placeholder="d" title="Ngày còn lại">
+              <span class="muted">d</span>
+              <input id="w7-sync-h" type="number" min="0" max="23" placeholder="h" title="Giờ còn lại">
+              <span class="muted">h</span>
+              <button id="w7-sync-btn" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+              <button id="w7-just-reset" type="button" class="ghost-btn small-btn" title="Bắt đầu chu kỳ tuần mới từ lúc này (0%)" data-i18n="justResetBtn">Mới reset</button>
+              <button id="w7-sync-clear" type="button" class="ghost-btn small-btn" title="Quay về trượt 7 ngày tự động" data-i18n="resetBtn">Mặc định</button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <span class="settings-label" data-i18n="calLabel">Đối chiếu theo "% left" trên Usage:</span>
+            <div class="r5-sync-group">
+              <input id="w7-cal-left" type="number" min="0" max="99" placeholder="25" title="% left hiện tại">
+              <span class="muted">% left</span>
+              <button id="w7-cal-btn" type="button" class="small-btn" data-i18n="calBtn">Đối chiếu</button>
+              <button id="w7-cal-clear" type="button" class="ghost-btn small-btn hidden" data-i18n="clearBtn">Xóa</button>
+            </div>
+            <span id="w7-cal-status" class="muted hidden" style="font-size:10.5px;"></span>
+          </div>
+
+          <div class="settings-row">
+            <span class="settings-label" data-i18n="w7RefLabel">Mốc tham chiếu tuần (Input mới + Output):</span>
+            <div class="preset-group" id="w7-presets">
+              <button type="button" class="preset-btn" data-target="10000000">10M</button>
+              <button type="button" class="preset-btn" data-target="25000000">25M</button>
+              <button type="button" class="preset-btn" data-target="50000000">50M</button>
+              <button type="button" class="preset-btn" data-target="100000000">100M</button>
+              <button type="button" class="preset-btn" data-target="250000000">250M</button>
+            </div>
+            <div class="custom-limit-row">
+              <input id="w7-custom-target-input" type="number" min="10000" step="1000000" placeholder="Custom tokens">
+              <button id="w7-apply-target" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compact Context Limit Setting (for the active chat strip) -->
+        <div id="settings-chat" class="settings-scope">
+          <div class="settings-row">
+            <span class="settings-label" data-i18n="limitLabel">Giới hạn Context (model hiện tại)</span>
+            <div class="preset-group" id="limit-presets">
+              <button type="button" class="preset-btn" data-limit="128000">128K</button>
+              <button type="button" class="preset-btn" data-limit="200000">200K</button>
+              <button type="button" class="preset-btn" data-limit="512000">512K</button>
+              <button type="button" class="preset-btn" data-limit="1000000">1M</button>
+              <button type="button" class="preset-btn" data-limit="2000000">2M</button>
+            </div>
+            <div class="custom-limit-row">
+              <input id="custom-limit-input" type="number" min="1000" step="1000" placeholder="Custom tokens">
+              <button id="btn-apply-limit" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+              <button id="btn-reset-limit" type="button" class="ghost-btn small-btn" data-i18n="resetBtn">Mặc định</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Shared Thresholds & Wallpaper -->
+        <div class="settings-row settings-inline">
+          <label class="field-inline">
+            <span data-i18n="warnLabel">Cảnh báo (%)</span>
+            <input id="warn-pct-input" type="number" min="10" max="98" value="75">
+          </label>
+          <label class="field-inline">
+            <span data-i18n="critLabel">Nguy hiểm (%)</span>
+            <input id="crit-pct-input" type="number" min="15" max="99" value="90">
+          </label>
+        </div>
+
+        <div class="settings-row">
+          <span class="settings-label" data-i18n="bgLabel">Hình nền tùy chỉnh (URL ảnh hoặc để trống)</span>
+          <div class="custom-limit-row">
+            <input id="bg-image-input" type="url" placeholder="https://... hoặc để trống">
+            <button id="btn-apply-bg" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+            <button id="btn-clear-bg" type="button" class="ghost-btn small-btn" data-i18n="clearBtn">Xóa</button>
+          </div>
+        </div>
+      </section>
+    </header>
+
+    <main id="content" class="content">
+      <!-- First-Run Plan Onboarding -->
+      <section id="onboarding-view" class="onboarding-view hidden" aria-label="Plan Setup">
+        <div class="card prism-card onboarding-card">
+          <div class="prism-refract" aria-hidden="true"></div>
+          <div class="onboarding-head">
+            <span class="onboarding-kicker" data-i18n="onboardKicker">Thiết lập lần đầu</span>
+            <h2 class="onboarding-title" data-i18n="onboardTitle">Chọn gói tài khoản Antigravity</h2>
+            <p class="onboarding-desc" data-i18n="onboardDesc">
+              Chọn đúng gói trong mục Models &amp; Usage để đặt sẵn mốc 5h &amp; Tuần. Vào trong rồi bạn có thể đồng bộ hoặc chỉnh lại bất cứ lúc nào.
+            </p>
+          </div>
+
+          <div id="onboarding-plans" class="onboarding-grid">
+            <button type="button" class="plan-choice-card" data-plan="free">
+              <div class="plan-choice-top">
+                <span class="plan-choice-name">Free</span>
+                <span class="plan-choice-tag" data-i18n="planTagFree">1× Cơ bản</span>
+              </div>
+              <div class="plan-choice-limits" data-i18n="planFreeLimits">5h: 1.75M · Tuần: 8.75M</div>
+            </button>
+
+            <button type="button" class="plan-choice-card" data-plan="plus">
+              <div class="plan-choice-top">
+                <span class="plan-choice-name">Google AI Plus</span>
+                <span class="plan-choice-tag" data-i18n="planTagPlus">2× Free</span>
+              </div>
+              <div class="plan-choice-limits" data-i18n="planPlusLimits">5h: 3.5M · Tuần: 17.5M</div>
+            </button>
+
+            <button type="button" class="plan-choice-card recommended" data-plan="pro">
+              <div class="plan-choice-top">
+                <span class="plan-choice-name">Google AI Pro</span>
+                <span class="plan-choice-tag primary" data-i18n="planTagPro">4× Free</span>
+              </div>
+              <div class="plan-choice-limits" data-i18n="planProLimits">5h: 7M · Tuần: 35M</div>
+            </button>
+
+            <button type="button" class="plan-choice-card" data-plan="ultra">
+              <div class="plan-choice-top">
+                <span class="plan-choice-name">Google AI Ultra</span>
+                <span class="plan-choice-tag" data-i18n="planTagUltra">5× Pro</span>
+              </div>
+              <div class="plan-choice-limits" data-i18n="planUltraLimits">5h: 35M · Tuần: 175M</div>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Compact Current-Chat Context Strip + 5h/Weekly Quota View -->
+      <div id="rolling-view" class="dashboard hidden">
+        <section id="chat-compact-strip" class="card chat-compact-strip hidden" aria-label="Current Chat Context">
+          <span class="strip-label" data-i18n="chatStripLabel">Context chat</span>
+          <div id="chat-strip-track" class="mini-track strip-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="chat-strip-bar-cached" class="bar-seg bar-cached" style="width: 0%"></div>
+            <div id="chat-strip-bar-fresh" class="bar-seg bar-fresh" style="width: 0%"></div>
+          </div>
+          <span id="chat-strip-pct" class="strip-pct">0.0%</span>
+          <span id="chat-strip-ratio" class="strip-ratio">0 / 1M</span>
+          <span id="chat-strip-cache" class="mini-cache" title="Cache Hit">C 0%</span>
+          <span id="chat-strip-compacted" class="status-tag warn hidden">Compacted</span>
+        </section>
+
+        <section class="card prism-card rolling-hero" aria-label="Quota Usage">
+          <div class="prism-refract" aria-hidden="true"></div>
+          <div class="hero-top">
+            <div class="hero-pct-wrap">
+              <span id="r5-effective" class="hero-pct">0</span>
+              <span id="r5-reset-tag" class="status-tag ok">—</span>
+            </div>
+            <div class="hero-ratio">
+              <span id="r5-pct" class="mono-strong">0%</span>
+              <span class="muted">/</span>
+              <span id="r5-target" class="mono-muted">5M</span>
+            </div>
+          </div>
+
+          <div class="progress-track" id="r5-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="r5-bar-in" class="bar-seg bar-cached" style="width: 0%"></div>
+            <div id="r5-bar-out" class="bar-seg bar-fresh" style="width: 0%"></div>
+          </div>
+
+          <p class="r5-note" id="r5-note" data-i18n="r5Note">Gemini Models · tổng hợp từ log local trong chu kỳ 5h (Claude/GPT tách riêng).</p>
+          <p class="r5-note hidden" id="r5-separate-note"></p>
+        </section>
+
+        <section class="stats-grid" aria-label="Window Metrics">
+          <div class="card stat-tile">
+            <span id="r5-in-label" class="stat-label" data-i18n="r5InLabel">Input mới</span>
+            <span id="r5-in-val" class="stat-val">0</span>
+            <span id="r5-in-sub" class="stat-sub">Uncached</span>
+          </div>
+          <div class="card stat-tile">
+            <span id="r5-out-label" class="stat-label" data-i18n="r5OutLabel">Output</span>
+            <span id="r5-out-val" class="stat-val">0</span>
+            <span id="r5-out-sub" class="stat-sub">Tokens sinh ra</span>
+          </div>
+          <div class="card stat-tile">
+            <span id="r5-cache-label" class="stat-label" data-i18n="r5CacheLabel">Cache Read</span>
+            <span id="r5-cache-val" class="stat-val">0</span>
+            <span id="r5-cache-sub" class="stat-sub">0% cache hit</span>
+          </div>
+          <div class="card stat-tile">
+            <span id="r5-req-label" class="stat-label" data-i18n="r5ReqLabel">Lượt gọi & Chat</span>
+            <span id="r5-req-val" class="stat-val">0</span>
+            <span id="r5-req-sub" class="stat-sub">0 chat</span>
+          </div>
+        </section>
+
+        <section class="card chart-card" aria-label="Window Activity Timeline">
+          <div class="section-head">
+            <h2 id="r5-chart-title" class="section-title" data-i18n="r5ChartTitle">Mật độ dùng 5 giờ qua (mỗi cột 15 phút)</h2>
+            <span id="r5-chart-info" class="chart-hover-info muted"></span>
+          </div>
+          <div class="chart-wrap">
+            <svg id="r5-chart" class="growth-chart" viewBox="0 0 320 76" preserveAspectRatio="none"></svg>
+          </div>
+        </section>
+
+        <section class="card steps-card" aria-label="Usage Breakdown">
+          <div class="section-head">
+            <div class="tab-bar" role="tablist">
+              <button type="button" role="tab" id="r5-tab-convs" class="tab-btn active" aria-selected="true" data-i18n="r5TabConvs">Theo cuộc chat</button>
+              <button type="button" role="tab" id="r5-tab-models" class="tab-btn" aria-selected="false" data-i18n="r5TabModels">Theo Model</button>
+              <button type="button" role="tab" id="r5-tab-history" class="tab-btn" aria-selected="false" data-i18n="r5TabHistory">Lịch sử</button>
+            </div>
+            <div id="r5-history-actions" class="r5-sync-group hidden">
+              <button id="btn-save-history" type="button" class="small-btn" data-i18n="saveHistBtn">Lưu mốc</button>
+              <button id="btn-clear-history" type="button" class="ghost-btn small-btn hidden" data-i18n="clearBtn">Xóa</button>
+            </div>
+            <span id="r5-updated" class="muted" style="font-size:11px;"></span>
+          </div>
+          <div id="r5-convs-list" class="steps-list"></div>
+          <div id="r5-models-list" class="steps-list hidden"></div>
+          <div id="r5-history-list" class="steps-list hidden"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

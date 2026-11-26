@@ -1,0 +1,1551 @@
+/**
+ * Context Window sidecar backend for Antigravity Desktop.
+ *
+ * Reads the active conversation's transcript.jsonl (read-only):
+ *   <appData>/brain/<conversationId>/.system_generated/logs/transcript.jsonl
+ * Extracts per-step token telemetry (input_tokens, cache_read_tokens,
+ * output_tokens, model, tool_calls) and serves a lightweight JSON API + UI.
+ */
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+const ID_RE = /^[0-9a-f-]{8,}$/i;
+const FIXED_PORT = Number(process.env.CONTEXT_WINDOW_PORT || 47890);
+const BOOT_ID = Date.now().toString(36);
+const STARTUP_MTIME = statOf(__filename).mtime;
+
+const STATIC = {
+  '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
+  '/logo.svg': ['../../assets/logo.svg', 'image/svg+xml; charset=utf-8'],
+  '/favicon.ico': ['../../assets/logo.svg', 'image/svg+xml; charset=utf-8'],
+};
+
+function safeReaddir(p) {
+  try {
+    return readdirSync(p);
+  } catch {
+    return [];
+  }
+}
+
+function statOf(p) {
+  try {
+    const s = statSync(p);
+    return { mtime: s.mtimeMs, size: s.size, ino: s.ino };
+  } catch {
+    return { mtime: 0, size: -1, ino: 0 };
+  }
+}
+
+function findAppDataDirs() {
+  const dirs = [];
+  const seen = new Set();
+  const pushIfBrain = (d) => {
+    if (!d || seen.has(d)) return;
+    if (existsSync(join(d, 'brain'))) {
+      seen.add(d);
+      dirs.push(d);
+    }
+  };
+
+  const execData = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+  if (execData) {
+    for (let d = execData; d !== dirname(d); d = dirname(d)) {
+      if (basename(d) === 'sidecar_data') {
+        pushIfBrain(dirname(d));
+        break;
+      }
+    }
+  }
+  if (process.env.ANTIGRAVITY_APP_DATA_DIR) {
+    pushIfBrain(process.env.ANTIGRAVITY_APP_DATA_DIR);
+  }
+  if (dirs.length) return dirs;
+
+  const root = join(homedir(), '.gemini');
+  for (const name of safeReaddir(root).sort()) {
+    pushIfBrain(join(root, name));
+  }
+  return dirs;
+}
+
+function findTranscriptPath(conv) {
+  if (!conv || !ID_RE.test(conv)) return null;
+  for (const appData of findAppDataDirs()) {
+    const p = join(appData, 'brain', conv, '.system_generated', 'logs', 'transcript.jsonl');
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+
+function prefsFilePath() {
+  const base =
+    process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR ||
+    join(__dirname, '.data');
+  return join(base, 'prefs.json');
+}
+
+function historyFilePath() {
+  return join(dirname(prefsFilePath()), 'quota-history.json');
+}
+
+const MAX_HISTORY_ITEMS = 120;
+let historyVersion = 1;
+
+function loadHistory() {
+  try {
+    const raw = JSON.parse(readFileSync(historyFilePath(), 'utf-8'));
+    return Array.isArray(raw) ? raw.slice(0, MAX_HISTORY_ITEMS) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(list) {
+  const trimmed = Array.isArray(list) ? list.slice(0, MAX_HISTORY_ITEMS) : [];
+  const file = historyFilePath();
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(trimmed, null, 2), 'utf-8');
+    historyVersion += 1;
+  } catch {
+    // Ignore write failure in read-only environments.
+  }
+  return trimmed;
+}
+
+const PLAN_PRESETS = {
+  free: { label: 'Free', target5h: 1_750_000, target7d: 8_750_000 },
+  plus: { label: 'Google AI Plus', target5h: 3_500_000, target7d: 17_500_000 },
+  pro: { label: 'Google AI Pro', target5h: 7_000_000, target7d: 35_000_000 },
+  ultra: { label: 'Google AI Ultra', target5h: 35_000_000, target7d: 175_000_000 },
+};
+
+const DEFAULT_PREFS = {
+  lang: 'vi',
+  theme: 'auto',
+  plan: 'pro',
+  planConfigured: false,
+  warnPct: 75,
+  critPct: 90,
+  rolling5hTarget: PLAN_PRESETS.pro.target5h,
+  cycleResetAtMs: 0,
+  weeklyTarget: PLAN_PRESETS.pro.target7d,
+  weeklyResetAtMs: 0,
+  cal5h: null,
+  cal7d: null,
+  bgImage: '',
+  modelLimits: {},
+};
+
+let prefsVersion = 1;
+const VALID_THEMES = new Set(['auto', 'light', 'midnight']);
+const VALID_PLANS = new Set(['free', 'plus', 'pro', 'ultra']);
+function normalizeTheme(t) {
+  if (VALID_THEMES.has(t)) return t;
+  // Migrate legacy 4-theme values to auto system sync
+  return 'auto';
+}
+function sanitizeCal(c) {
+  if (!c || typeof c !== 'object') return null;
+  const tokens = Number(c.tokens);
+  const leftPct = Number(c.leftPct);
+  const resetAtMs = Number(c.resetAtMs) || 0;
+  if (!Number.isFinite(tokens) || tokens < 0 || !Number.isFinite(leftPct) || leftPct < 0 || leftPct > 100) {
+    return null;
+  }
+  return { tokens: Math.round(tokens), leftPct, resetAtMs: Math.round(resetAtMs) };
+}
+function loadPrefs() {
+  const file = prefsFilePath();
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf-8'));
+    const plan = VALID_PLANS.has(parsed?.plan) ? parsed.plan : 'pro';
+    const refTarget = Number(parsed?.rolling5hTarget);
+    const cycleReset = Number(parsed?.cycleResetAtMs);
+    const wkTarget = Number(parsed?.weeklyTarget);
+    const wkReset = Number(parsed?.weeklyResetAtMs);
+    return {
+      lang: parsed?.lang === 'en' ? 'en' : 'vi',
+      theme: normalizeTheme(parsed?.theme),
+      plan,
+      planConfigured: Boolean(parsed?.planConfigured),
+      warnPct: clampPct(parsed?.warnPct, 75),
+      critPct: clampPct(parsed?.critPct, 90),
+      rolling5hTarget: Number.isFinite(refTarget) && refTarget >= 10_000 ? Math.round(refTarget) : PLAN_PRESETS.pro.target5h,
+      cycleResetAtMs: Number.isFinite(cycleReset) && cycleReset > 0 ? Math.round(cycleReset) : 0,
+      weeklyTarget: Number.isFinite(wkTarget) && wkTarget >= 10_000 ? Math.round(wkTarget) : PLAN_PRESETS.pro.target7d,
+      weeklyResetAtMs: Number.isFinite(wkReset) && wkReset > 0 ? Math.round(wkReset) : 0,
+      cal5h: sanitizeCal(parsed?.cal5h),
+      cal7d: sanitizeCal(parsed?.cal7d),
+      bgImage: typeof parsed?.bgImage === 'string' ? parsed.bgImage.slice(0, 500) : '',
+      modelLimits:
+        parsed?.modelLimits && typeof parsed.modelLimits === 'object'
+          ? parsed.modelLimits
+          : {},
+    };
+  } catch {
+    return { ...DEFAULT_PREFS, modelLimits: {} };
+  }
+}
+
+function savePrefs(patch) {
+  const cur = loadPrefs();
+  const nextPlan = VALID_PLANS.has(patch?.plan) ? patch.plan : cur.plan;
+  const preset = patch?.plan && PLAN_PRESETS[patch.plan] ? PLAN_PRESETS[patch.plan] : null;
+  const patchRef = Number(patch?.rolling5hTarget);
+  const patchCycle = Number(patch?.cycleResetAtMs);
+  const patchWkTarget = Number(patch?.weeklyTarget);
+  const patchWkReset = Number(patch?.weeklyResetAtMs);
+  const next = {
+    lang: patch?.lang === 'en' ? 'en' : patch?.lang === 'vi' ? 'vi' : cur.lang,
+    theme: VALID_THEMES.has(patch?.theme) ? patch.theme : cur.theme,
+    plan: nextPlan,
+    planConfigured:
+      typeof patch?.planConfigured === 'boolean'
+        ? patch.planConfigured
+        : VALID_PLANS.has(patch?.plan)
+          ? true
+          : cur.planConfigured,
+    warnPct: patch?.warnPct !== undefined ? clampPct(patch.warnPct, cur.warnPct) : cur.warnPct,
+    critPct: patch?.critPct !== undefined ? clampPct(patch.critPct, cur.critPct) : cur.critPct,
+    rolling5hTarget:
+      patch?.rolling5hTarget !== undefined && Number.isFinite(patchRef) && patchRef >= 10_000
+        ? Math.round(patchRef)
+        : (preset?.target5h ?? cur.rolling5hTarget),
+    cycleResetAtMs:
+      patch?.cycleResetAtMs !== undefined && Number.isFinite(patchCycle) && patchCycle >= 0
+        ? Math.round(patchCycle)
+        : cur.cycleResetAtMs,
+    weeklyTarget:
+      patch?.weeklyTarget !== undefined && Number.isFinite(patchWkTarget) && patchWkTarget >= 10_000
+        ? Math.round(patchWkTarget)
+        : (preset?.target7d ?? cur.weeklyTarget),
+    weeklyResetAtMs:
+      patch?.weeklyResetAtMs !== undefined && Number.isFinite(patchWkReset) && patchWkReset >= 0
+        ? Math.round(patchWkReset)
+        : cur.weeklyResetAtMs,
+    cal5h:
+      patch?.cal5h !== undefined
+        ? sanitizeCal(patch.cal5h)
+        : (preset?.target5h || (patch?.cycleResetAtMs !== undefined && Math.abs((Number(patch.cycleResetAtMs) || 0) - cur.cycleResetAtMs) > 120_000))
+          ? null
+          : cur.cal5h,
+    cal7d:
+      patch?.cal7d !== undefined
+        ? sanitizeCal(patch.cal7d)
+        : (preset?.target7d || (patch?.weeklyResetAtMs !== undefined && Math.abs((Number(patch.weeklyResetAtMs) || 0) - cur.weeklyResetAtMs) > 120_000))
+          ? null
+          : cur.cal7d,
+    bgImage:
+      typeof patch?.bgImage === 'string'
+        ? patch.bgImage.trim().slice(0, 500)
+        : cur.bgImage,
+    modelLimits: { ...cur.modelLimits },
+  };
+  if (patch?.resetModel && typeof patch.resetModel === 'string') {
+    delete next.modelLimits[patch.resetModel];
+  }
+  if (patch?.modelLimits && typeof patch.modelLimits === 'object') {
+    for (const [k, v] of Object.entries(patch.modelLimits)) {
+      const n = Number(v);
+      if (k && Number.isFinite(n) && n >= 1000 && n <= 100_000_000) {
+        next.modelLimits[k] = Math.round(n);
+      }
+    }
+  }
+  const file = prefsFilePath();
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(next, null, 2), 'utf-8');
+    prefsVersion += 1;
+  } catch {
+    // Ignore write failure in read-only environments.
+  }
+  return next;
+}
+
+function clampPct(val, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(10, Math.min(99, Math.round(n)));
+}
+
+function defaultLimitForModel(model) {
+  const m = String(model || '').toLowerCase();
+  if (!m) return 1_000_000;
+  if (m.includes('gemini')) return 1_000_000;
+  if (m.includes('claude')) return m.includes('1m') ? 1_000_000 : 200_000;
+  if (m.includes('gpt-5')) return 400_000;
+  if (m.includes('o3') || m.includes('o4')) return 200_000;
+  if (m.includes('gpt-4') || m.includes('o1')) return 128_000;
+  return 1_000_000;
+}
+
+function formatModelLabel(model) {
+  if (!model) return 'Unknown Model';
+  return String(model)
+    .split('-')
+    .map((part) => (part.length ? part[0].toUpperCase() + part.slice(1) : part))
+    .join(' ');
+}
+
+function cleanUserPromptPreview(text) {
+  if (!text) return '';
+  let s = String(text);
+  const m = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i.exec(s);
+  if (m) s = m[1];
+  return s.replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+// Transcript parse cache keyed by path -> { key, parsed }
+const parseCache = new Map();
+
+function parseTranscript(path) {
+  const st = statOf(path);
+  if (st.size < 0) {
+    parseCache.delete(path);
+    return null;
+  }
+  const key = `${st.mtime}:${st.size}:${st.ino}`;
+  const hit = parseCache.get(path);
+  if (hit && hit.key === key) {
+    return { ...hit.parsed, fileKey: key };
+  }
+
+  let raw = '';
+  try {
+    raw = readFileSync(path, 'utf-8');
+  } catch {
+    return null;
+  }
+
+  const lines = raw.split('\n');
+  const steps = [];
+  const outline = [];
+  let currentTurn = null;
+  let lastEntry = null;
+  let userTurns = 0;
+  let toolResultCount = 0;
+  let totalSteps = 0;
+  let totalUncachedInput = 0;
+  let totalCacheRead = 0;
+  let totalOutput = 0;
+  let lastUserPrompt = '';
+  let latestModel = '';
+  let prevPromptTokens = null;
+  let compactionCount = 0;
+  let lastError = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let entry;
+    try {
+      entry = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!entry || typeof entry !== 'object') continue;
+    totalSteps += 1;
+    lastEntry = entry;
+
+    if (entry.type === 'USER_INPUT') {
+      userTurns += 1;
+      const preview = cleanUserPromptPreview(entry.content);
+      if (preview) lastUserPrompt = preview;
+      currentTurn = {
+        turnIndex: userTurns,
+        stepIndex: Number(entry.step_index) || 0,
+        createdAt: entry.created_at || '',
+        prompt: preview || `Turn #${userTurns}`,
+        startTokens: prevPromptTokens ?? 0,
+        endTokens: prevPromptTokens ?? 0,
+        modelSteps: 0,
+        outputTokens: 0,
+        tools: [],
+      };
+      outline.push(currentTurn);
+      continue;
+    }
+
+    if (entry.type === 'GENERIC') {
+      toolResultCount += 1;
+      continue;
+    }
+
+    if (entry.type === 'ERROR_MESSAGE') {
+      lastError = String(entry.content || 'Model error').slice(0, 160);
+      continue;
+    }
+
+    if (entry.type === 'PLANNER_RESPONSE') {
+      if (entry.model) latestModel = String(entry.model);
+      const hasTokens =
+        entry.input_tokens !== undefined ||
+        entry.cache_read_tokens !== undefined ||
+        entry.output_tokens !== undefined;
+      if (!hasTokens) continue;
+
+      const inputTokens = Number(entry.input_tokens) || 0;
+      const cacheReadTokens = Number(entry.cache_read_tokens) || 0;
+      const outputTokens = Number(entry.output_tokens) || 0;
+      const totalPromptTokens = inputTokens + cacheReadTokens;
+      const delta = prevPromptTokens === null ? totalPromptTokens : totalPromptTokens - prevPromptTokens;
+      const isCompaction = prevPromptTokens !== null && delta < -1500;
+      if (isCompaction) compactionCount += 1;
+      prevPromptTokens = totalPromptTokens;
+
+      totalUncachedInput += inputTokens;
+      totalCacheRead += cacheReadTokens;
+      totalOutput += outputTokens;
+
+      const tools = Array.isArray(entry.tool_calls)
+        ? entry.tool_calls.map((tc) => String(tc?.name || '').trim()).filter(Boolean)
+        : [];
+      const cacheHitPct =
+        totalPromptTokens > 0 ? Math.round((cacheReadTokens / totalPromptTokens) * 1000) / 10 : 0;
+
+      if (currentTurn) {
+        if (currentTurn.modelSteps === 0 && currentTurn.startTokens === 0) {
+          currentTurn.startTokens = totalPromptTokens;
+        }
+        currentTurn.endTokens = totalPromptTokens;
+        currentTurn.modelSteps += 1;
+        currentTurn.outputTokens += outputTokens;
+        for (const tn of tools) {
+          if (!currentTurn.tools.includes(tn)) currentTurn.tools.push(tn);
+        }
+      }
+
+      steps.push({
+        stepIndex: Number(entry.step_index) || 0,
+        createdAt: entry.created_at || '',
+        model: entry.model || latestModel || '',
+        status: entry.status || 'DONE',
+        inputTokens,
+        cacheReadTokens,
+        outputTokens,
+        totalPromptTokens,
+        delta,
+        isCompaction,
+        cacheHitPct,
+        tools,
+        hasThinking: Boolean(entry.thinking),
+      });
+    }
+  }
+
+  const isActive = Boolean(
+    lastEntry && (
+      lastEntry.type === 'USER_INPUT' ||
+      lastEntry.type === 'GENERIC' ||
+      (lastEntry.type === 'PLANNER_RESPONSE' && (lastEntry.status !== 'DONE' || (Array.isArray(lastEntry.tool_calls) && lastEntry.tool_calls.length > 0)))
+    )
+  );
+
+  const parsed = {
+    totalSteps,
+    userTurns,
+    toolResultCount,
+    modelSteps: steps.length,
+    latestModel,
+    lastUserPrompt,
+    lastError,
+    compactionCount,
+    isActive,
+    totals: {
+      uncachedInput: totalUncachedInput,
+      cacheRead: totalCacheRead,
+      output: totalOutput,
+      allInput: totalUncachedInput + totalCacheRead,
+    },
+    outline,
+    steps,
+  };
+
+  parseCache.delete(path);
+  parseCache.set(path, { key, parsed });
+  if (parseCache.size > 64) {
+    parseCache.delete(parseCache.keys().next().value);
+  }
+  return { ...parsed, fileKey: key };
+}
+
+function getUiStamp() {
+  const h = statOf(join(__dirname, 'index.html')).mtime;
+  const c = statOf(join(__dirname, 'styles.css')).mtime;
+  const j = statOf(join(__dirname, 'app.js')).mtime;
+  return `${Math.round(h)}:${Math.round(c)}:${Math.round(j)}`;
+}
+
+function computeChatMetrics(parsed, prefs) {
+  const latest = parsed.steps.length ? parsed.steps[parsed.steps.length - 1] : null;
+  const modelId = latest?.model || parsed.latestModel || '';
+  const defaultLimit = defaultLimitForModel(modelId);
+  const customLimit = Number(prefs.modelLimits?.[modelId]);
+  const contextLimit = Number.isFinite(customLimit) && customLimit > 0 ? customLimit : defaultLimit;
+
+  const usedTokens = latest ? latest.totalPromptTokens : 0;
+  const cachedTokens = latest ? latest.cacheReadTokens : 0;
+  const freshTokens = latest ? latest.inputTokens : 0;
+  const lastOutputTokens = latest ? latest.outputTokens : 0;
+  const usagePct = contextLimit > 0 ? Math.round((usedTokens / contextLimit) * 1000) / 10 : 0;
+  const remainingTokens = Math.max(0, contextLimit - usedTokens);
+  const cacheHitPct = usedTokens > 0 ? Math.round((cachedTokens / usedTokens) * 1000) / 10 : 0;
+
+  return {
+    model: {
+      id: modelId,
+      label: formatModelLabel(modelId),
+      defaultLimit,
+      limit: contextLimit,
+      isCustomLimit: Boolean(customLimit && customLimit !== defaultLimit),
+    },
+    current: {
+      usedTokens,
+      cachedTokens,
+      freshTokens,
+      lastOutputTokens,
+      remainingTokens,
+      usagePct,
+      cacheHitPct,
+      stepIndex: latest?.stepIndex ?? 0,
+      updatedAt: latest?.createdAt || '',
+    },
+  };
+}
+
+function buildCompactChatSummary(requestedConv, prefs) {
+  const conv = resolveConversationId(requestedConv, '');
+  if (!conv || !ID_RE.test(conv)) return { found: false, conversationId: null };
+  const transcriptPath = findTranscriptPath(conv);
+  if (!transcriptPath) return { found: false, conversationId: conv };
+  const parsed = parseTranscript(transcriptPath);
+  if (!parsed || !parsed.steps.length) return { found: false, conversationId: conv };
+  const { model, current } = computeChatMetrics(parsed, prefs);
+  return {
+    found: true,
+    conversationId: conv,
+    model,
+    current,
+    summary: {
+      isActive: parsed.isActive,
+      compactionCount: parsed.compactionCount,
+      modelSteps: parsed.modelSteps,
+    },
+  };
+}
+
+function buildContextPayload(conv, clientEtag) {
+  const prefs = loadPrefs();
+  const uiStamp = getUiStamp();
+  if (!conv || !ID_RE.test(conv)) {
+    return {
+      conversationId: conv || null,
+      found: false,
+      prefs,
+      uiStamp,
+      bootId: BOOT_ID,
+      etag: `empty:${prefsVersion}:${uiStamp}:${BOOT_ID}`,
+    };
+  }
+  const transcriptPath = findTranscriptPath(conv);
+  if (!transcriptPath) {
+    const etag = `missing:${conv}:${prefsVersion}:${uiStamp}:${BOOT_ID}`;
+    if (clientEtag && clientEtag === etag) {
+      return { conversationId: conv, unchanged: true, etag, uiStamp, bootId: BOOT_ID };
+    }
+    return {
+      conversationId: conv,
+      found: false,
+      prefs,
+      uiStamp,
+      bootId: BOOT_ID,
+      etag,
+    };
+  }
+
+  const parsed = parseTranscript(transcriptPath);
+  if (!parsed) {
+    return {
+      conversationId: conv,
+      found: false,
+      prefs,
+      uiStamp,
+      bootId: BOOT_ID,
+      etag: `unreadable:${conv}:${prefsVersion}:${uiStamp}:${BOOT_ID}`,
+    };
+  }
+
+  const etag = `${conv}:${parsed.fileKey}:${prefsVersion}:${uiStamp}:${BOOT_ID}`;
+  if (clientEtag && clientEtag === etag) {
+    return { conversationId: conv, unchanged: true, etag, uiStamp, bootId: BOOT_ID };
+  }
+
+  const { model, current } = computeChatMetrics(parsed, prefs);
+  const sessionCachePct =
+    parsed.totals.allInput > 0
+      ? Math.round((parsed.totals.cacheRead / parsed.totals.allInput) * 1000) / 10
+      : 0;
+
+  return {
+    conversationId: conv,
+    found: true,
+    etag,
+    uiStamp,
+    bootId: BOOT_ID,
+    model,
+    current,
+    summary: {
+      totalSteps: parsed.totalSteps,
+      modelSteps: parsed.modelSteps,
+      userTurns: parsed.userTurns,
+      toolResultCount: parsed.toolResultCount,
+      compactionCount: parsed.compactionCount,
+      isActive: parsed.isActive,
+      sessionCachePct,
+      totals: parsed.totals,
+      lastUserPrompt: parsed.lastUserPrompt,
+      lastError: parsed.lastError,
+    },
+    outline: parsed.outline.slice(-60),
+    steps: parsed.steps.slice(-120),
+    prefs,
+  };
+}
+
+function computeBrainSignature() {
+  let count = 0;
+  let sum = 0;
+  const seen = new Set();
+  for (const appData of findAppDataDirs()) {
+    const brain = join(appData, 'brain');
+    for (const id of safeReaddir(brain)) {
+      if (!ID_RE.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      const st = statOf(join(brain, id, '.system_generated', 'logs', 'transcript.jsonl'));
+      if (st.size > 0) {
+        count += 1;
+        sum += st.mtime + st.size;
+      }
+    }
+  }
+  return `${count}:${Math.round(sum)}`;
+}
+
+let recentCache = { at: 0, list: [] };
+function listRecentConversations() {
+  const now = Date.now();
+  if (now - recentCache.at < 1000) return recentCache.list;
+  const found = [];
+  for (const appData of findAppDataDirs()) {
+    const brain = join(appData, 'brain');
+    for (const id of safeReaddir(brain)) {
+      if (!ID_RE.test(id)) continue;
+      const tp = join(brain, id, '.system_generated', 'logs', 'transcript.jsonl');
+      const st = statOf(tp);
+      if (st.size > 0) {
+        found.push({ id, mtime: st.mtime, size: st.size });
+      }
+    }
+  }
+  found.sort((a, b) => b.mtime - a.mtime);
+  recentCache = { at: now, list: found.slice(0, 12) };
+  return recentCache.list;
+}
+
+const WINDOW_SPECS = {
+  '5h': {
+    windowMs: 5 * 60 * 60 * 1000,
+    bucketCount: 20, // 20 x 15m
+    cacheTtlMs: 4000,
+    resetKey: 'cycleResetAtMs',
+    targetKey: 'rolling5hTarget',
+    defaultTarget: 5_000_000,
+  },
+  '7d': {
+    windowMs: 7 * 24 * 60 * 60 * 1000,
+    bucketCount: 7, // 7 x 1d
+    cacheTtlMs: 8000,
+    resetKey: 'weeklyResetAtMs',
+    targetKey: 'weeklyTarget',
+    defaultTarget: 50_000_000,
+  },
+};
+const windowCache = new Map();
+
+function modelFamilyOf(model) {
+  const m = String(model || '').toLowerCase();
+  if (
+    m.includes('claude') ||
+    m.includes('sonnet') ||
+    m.includes('opus') ||
+    m.includes('haiku') ||
+    m.includes('anthropic') ||
+    m.includes('gpt') ||
+    m.includes('openai') ||
+    m.includes('codex') ||
+    /\bo[134](?:-|$)/.test(m)
+  ) {
+    return 'claude_gpt';
+  }
+  return 'gemini';
+}
+
+function collectStepTimestampsSince(sinceMs, now, family = 'gemini') {
+  const times = [];
+  const seen = new Set();
+  for (const appData of findAppDataDirs()) {
+    const brain = join(appData, 'brain');
+    for (const id of safeReaddir(brain)) {
+      if (!ID_RE.test(id) || seen.has(id)) continue;
+      const tp = join(brain, id, '.system_generated', 'logs', 'transcript.jsonl');
+      const st = statOf(tp);
+      if (st.size <= 0 || st.mtime < sinceMs) continue;
+      seen.add(id);
+      const parsed = parseTranscript(tp);
+      if (!parsed?.steps?.length) continue;
+      for (const s of parsed.steps) {
+        if (family && modelFamilyOf(s.model) !== family) continue;
+        const ms = Date.parse(s.createdAt);
+        if (Number.isFinite(ms) && ms >= sinceMs && ms <= now + 60_000) {
+          times.push(ms);
+        }
+      }
+    }
+  }
+  times.sort((a, b) => a - b);
+  return times;
+}
+
+function summarizeGeminiWindowRange(cutoffMs, windowEndMs, now) {
+  let requests = 0;
+  let uncachedInput = 0;
+  let cacheRead = 0;
+  let output = 0;
+  const convIds = new Set();
+  const maxMs = Math.min(windowEndMs, now + 60_000);
+  const seenConv = new Set();
+
+  for (const appData of findAppDataDirs()) {
+    const brain = join(appData, 'brain');
+    for (const id of safeReaddir(brain)) {
+      if (!ID_RE.test(id) || seenConv.has(id)) continue;
+      const tp = join(brain, id, '.system_generated', 'logs', 'transcript.jsonl');
+      const st = statOf(tp);
+      if (st.size <= 0 || st.mtime < cutoffMs) continue;
+      seenConv.add(id);
+      const parsed = parseTranscript(tp);
+      if (!parsed?.steps?.length) continue;
+
+      for (const s of parsed.steps) {
+        if (modelFamilyOf(s.model) !== 'gemini') continue;
+        const ms = Date.parse(s.createdAt);
+        if (!Number.isFinite(ms) || ms < cutoffMs || ms > maxMs) continue;
+        requests += 1;
+        uncachedInput += s.inputTokens;
+        cacheRead += s.cacheReadTokens;
+        output += s.outputTokens;
+        convIds.add(id);
+      }
+    }
+  }
+
+  const effectiveTokens = uncachedInput + output;
+  const allPromptTokens = uncachedInput + cacheRead;
+  const cacheHitPct = allPromptTokens > 0 ? Math.round((cacheRead / allPromptTokens) * 1000) / 10 : 0;
+  return {
+    conversations: convIds.size,
+    requests,
+    uncachedInput,
+    cacheRead,
+    output,
+    effectiveTokens,
+    cacheHitPct,
+  };
+}
+
+function recordCycleHistory(kind, cutoffMs, endMs, prefs, reason = 'auto_reset', now = Date.now()) {
+  const normKind = kind === '7d' ? '7d' : '5h';
+  const spec = WINDOW_SPECS[normKind];
+  const g = summarizeGeminiWindowRange(cutoffMs, endMs, now);
+  if (g.requests === 0 && reason !== 'manual_snapshot') {
+    return null;
+  }
+
+  const existing = loadHistory();
+  if (
+    reason !== 'manual_snapshot' &&
+    existing.some((h) => h.kind === normKind && h.reason !== 'manual_snapshot' && Math.abs((h.endMs || 0) - endMs) < 60_000)
+  ) {
+    return null;
+  }
+
+  const calKey = normKind === '7d' ? 'cal7d' : 'cal5h';
+  const targetKey = spec.targetKey;
+  const targetTokens = Number(prefs?.[targetKey]) || spec.defaultTarget;
+  const cal = prefs?.[calKey];
+  const calValid = Boolean(
+    cal &&
+    g.effectiveTokens >= cal.tokens &&
+    (cal.resetAtMs === 0 || Math.abs(cal.resetAtMs - endMs) < 120_000),
+  );
+  const rawPct = calValid
+    ? (100 - cal.leftPct) + (targetTokens > 0 ? ((g.effectiveTokens - cal.tokens) / targetTokens) * 100 : 0)
+    : (targetTokens > 0 ? (g.effectiveTokens / targetTokens) * 100 : 0);
+  const usedPct = Math.round(Math.min(999, Math.max(0, rawPct)) * 10) / 10;
+  const tokensPerPct = calValid && usedPct >= 2 ? Math.round(g.effectiveTokens / usedPct) : null;
+  const impliedLimit = calValid && usedPct >= 2 ? Math.round(g.effectiveTokens / (usedPct / 100)) : null;
+
+  const entry = {
+    id: `${normKind}-${Math.round(now)}-${Math.random().toString(36).slice(2, 6)}`,
+    kind: normKind,
+    plan: prefs?.plan || 'pro',
+    reason,
+    savedAt: now,
+    cutoffMs: Math.round(cutoffMs),
+    endMs: Math.round(endMs),
+    effectiveTokens: g.effectiveTokens,
+    uncachedInput: g.uncachedInput,
+    output: g.output,
+    cacheRead: g.cacheRead,
+    cacheHitPct: g.cacheHitPct,
+    requests: g.requests,
+    conversations: g.conversations,
+    targetTokens,
+    usedPct,
+    calLeftPct: calValid ? cal.leftPct : null,
+    calTokens: calValid ? cal.tokens : null,
+    tokensPerPct,
+    impliedLimit,
+  };
+
+  saveHistory([entry, ...existing]);
+  return entry;
+}
+
+function resolveWindowBounds(kind, spec, prefs, now) {
+  const storedResetAt = Number(prefs[spec.resetKey]) || 0;
+  if (storedResetAt <= 0) {
+    return {
+      cutoff: now - spec.windowMs,
+      windowEnd: now,
+      isSyncedCycle: false,
+      awaitingFirstTurn: false,
+      prefs,
+    };
+  }
+  if (storedResetAt > now) {
+    return {
+      cutoff: storedResetAt - spec.windowMs,
+      windowEnd: storedResetAt,
+      isSyncedCycle: true,
+      awaitingFirstTurn: false,
+      prefs,
+    };
+  }
+
+  // Previous cycle expired (now >= storedResetAt).
+  // Archive the completed cycle into quota-history.json before rolling.
+  recordCycleHistory(kind, storedResetAt - spec.windowMs, storedResetAt, prefs, 'auto_reset', now);
+
+  // Antigravity starts the next fixed cycle on the FIRST request after reset.
+  const times = collectStepTimestampsSince(storedResetAt, now);
+  let cursor = storedResetAt;
+  let newEnd = 0;
+  let awaiting = true;
+
+  for (const t of times) {
+    if (t < cursor) continue;
+    if (t + spec.windowMs > now) {
+      newEnd = t + spec.windowMs;
+      awaiting = false;
+      break;
+    }
+    cursor = t + spec.windowMs;
+  }
+
+  const calKey = kind === '7d' ? 'cal7d' : 'cal5h';
+  const nextResetVal = awaiting ? cursor : newEnd;
+  let updatedPrefs = prefs;
+  if (nextResetVal !== storedResetAt || prefs[calKey]) {
+    updatedPrefs = savePrefs({ [spec.resetKey]: nextResetVal, [calKey]: null });
+  }
+
+  return {
+    cutoff: awaiting ? cursor : newEnd - spec.windowMs,
+    windowEnd: nextResetVal,
+    isSyncedCycle: true,
+    awaitingFirstTurn: awaiting,
+    prefs: updatedPrefs,
+  };
+}
+
+function buildWindowPayload(kind, activeConv) {
+  const spec = WINDOW_SPECS[kind] || WINDOW_SPECS['5h'];
+  const normKind = kind === '7d' ? '7d' : '5h';
+  const now = Date.now();
+  let prefs = loadPrefs();
+  const brainSig = computeBrainSignature();
+  const cached = windowCache.get(normKind);
+  if (
+    cached &&
+    cached.brainSig === brainSig &&
+    cached.prefsVer === prefsVersion &&
+    cached.historyVer === historyVersion &&
+    (!cached.payload.isSyncedCycle || cached.payload.windowEndMs > now) &&
+    now - cached.at < 15_000
+  ) {
+    const activeChat = buildCompactChatSummary(activeConv, prefs);
+    const liveResetInMs = cached.payload.isSyncedCycle
+      ? Math.max(0, cached.payload.windowEndMs - now)
+      : (cached.payload.oldestStepMs ? Math.max(0, cached.payload.oldestStepMs + spec.windowMs - now) : 0);
+    return {
+      ...cached.payload,
+      generatedAt: now,
+      resetInMs: liveResetInMs,
+      activeConversationId: activeChat.conversationId || activeConv || null,
+      activeChat,
+    };
+  }
+
+  const bounds = resolveWindowBounds(normKind, spec, prefs, now);
+  prefs = bounds.prefs;
+  const { cutoff, windowEnd, isSyncedCycle, awaitingFirstTurn } = bounds;
+
+  const bucketMs = spec.windowMs / spec.bucketCount;
+  let oldestStepMs = Infinity;
+  let newestStepMs = 0;
+
+  const families = {
+    gemini: { requests: 0, conversations: 0, uncachedInput: 0, cacheRead: 0, output: 0 },
+    claude_gpt: { requests: 0, conversations: 0, uncachedInput: 0, cacheRead: 0, output: 0 },
+  };
+  const geminiConvIds = new Set();
+  const claudeConvIds = new Set();
+
+  const modelMap = new Map();
+  const convList = [];
+  const buckets = Array.from({ length: spec.bucketCount }, (_, idx) => ({
+    index: idx,
+    startMs: cutoff + idx * bucketMs,
+    endMs: cutoff + (idx + 1) * bucketMs,
+    requests: 0,
+    effectiveTokens: 0,
+    cacheRead: 0,
+  }));
+
+  const seenConv = new Set();
+  for (const appData of findAppDataDirs()) {
+    const brain = join(appData, 'brain');
+    for (const id of safeReaddir(brain)) {
+      if (!ID_RE.test(id) || seenConv.has(id)) continue;
+      const tp = join(brain, id, '.system_generated', 'logs', 'transcript.jsonl');
+      const st = statOf(tp);
+      if (st.size <= 0 || st.mtime < cutoff) continue;
+      seenConv.add(id);
+
+      const parsed = parseTranscript(tp);
+      if (!parsed || !parsed.steps.length) continue;
+
+      let cReq = 0;
+      let cIn = 0;
+      let cCache = 0;
+      let cOut = 0;
+      let cLastMs = 0;
+      let cLastModel = parsed.latestModel || '';
+      let cLatestContext = 0;
+
+      for (const s of parsed.steps) {
+        const ms = Date.parse(s.createdAt);
+        if (!Number.isFinite(ms) || ms < cutoff || ms > now + 60_000) continue;
+
+        const famKey = modelFamilyOf(s.model);
+        const fam = families[famKey];
+        fam.requests += 1;
+        fam.uncachedInput += s.inputTokens;
+        fam.cacheRead += s.cacheReadTokens;
+        fam.output += s.outputTokens;
+        if (famKey === 'gemini') {
+          geminiConvIds.add(id);
+          if (ms < oldestStepMs) oldestStepMs = ms;
+          if (ms > newestStepMs) newestStepMs = ms;
+          const bIdx = Math.min(spec.bucketCount - 1, Math.max(0, Math.floor((ms - cutoff) / bucketMs)));
+          buckets[bIdx].requests += 1;
+          buckets[bIdx].effectiveTokens += s.inputTokens + s.outputTokens;
+          buckets[bIdx].cacheRead += s.cacheReadTokens;
+        } else {
+          claudeConvIds.add(id);
+        }
+
+        cReq += 1;
+        cIn += s.inputTokens;
+        cCache += s.cacheReadTokens;
+        cOut += s.outputTokens;
+        if (ms > cLastMs) cLastMs = ms;
+        if (s.model) cLastModel = s.model;
+        cLatestContext = s.totalPromptTokens;
+
+        const mKey = s.model || 'unknown';
+        let mAcc = modelMap.get(mKey);
+        if (!mAcc) {
+          mAcc = {
+            modelId: mKey,
+            label: formatModelLabel(mKey),
+            family: famKey,
+            requests: 0,
+            uncachedInput: 0,
+            cacheRead: 0,
+            output: 0,
+          };
+          modelMap.set(mKey, mAcc);
+        }
+        mAcc.requests += 1;
+        mAcc.uncachedInput += s.inputTokens;
+        mAcc.cacheRead += s.cacheReadTokens;
+        mAcc.output += s.outputTokens;
+      }
+
+      if (cReq > 0) {
+        convList.push({
+          id,
+          preview: parsed.outline?.[0]?.prompt || parsed.lastUserPrompt || id.slice(0, 8),
+          model: formatModelLabel(cLastModel),
+          family: modelFamilyOf(cLastModel),
+          requests: cReq,
+          uncachedInput: cIn,
+          cacheRead: cCache,
+          output: cOut,
+          effectiveTokens: cIn + cOut,
+          latestContext: cLatestContext,
+          lastAtMs: cLastMs,
+        });
+      }
+    }
+  }
+
+  families.gemini.conversations = geminiConvIds.size;
+  families.claude_gpt.conversations = claudeConvIds.size;
+
+  convList.sort((a, b) => b.lastAtMs - a.lastAtMs);
+  const byModel = [...modelMap.values()]
+    .map((m) => ({ ...m, effectiveTokens: m.uncachedInput + m.output }))
+    .sort((a, b) => b.effectiveTokens - a.effectiveTokens);
+
+  // Gemini Models quota pool is isolated from Claude/GPT models.
+  const g = families.gemini;
+  const effectiveTokens = g.uncachedInput + g.output;
+  const allPromptTokens = g.uncachedInput + g.cacheRead;
+  const cacheHitPct = allPromptTokens > 0 ? Math.round((g.cacheRead / allPromptTokens) * 1000) / 10 : 0;
+  const resetInMs = isSyncedCycle
+    ? Math.max(0, windowEnd - now)
+    : (Number.isFinite(oldestStepMs) ? Math.max(0, oldestStepMs + spec.windowMs - now) : 0);
+  const refTarget = prefs[spec.targetKey] || spec.defaultTarget;
+  const calKey = normKind === '7d' ? 'cal7d' : 'cal5h';
+  const cal = prefs[calKey];
+  const calValid = Boolean(
+    cal &&
+    effectiveTokens >= cal.tokens &&
+    (!isSyncedCycle || cal.resetAtMs === 0 || Math.abs(cal.resetAtMs - windowEnd) < 120_000),
+  );
+  const rawPct = calValid
+    ? (100 - cal.leftPct) + (refTarget > 0 ? ((effectiveTokens - cal.tokens) / refTarget) * 100 : 0)
+    : (refTarget > 0 ? (effectiveTokens / refTarget) * 100 : 0);
+  const refPct = Math.round(Math.min(999, Math.max(0, rawPct)) * 10) / 10;
+
+  const payload = {
+    kind: normKind,
+    windowHours: normKind === '7d' ? 168 : 5,
+    generatedAt: now,
+    cutoffMs: cutoff,
+    windowEndMs: windowEnd,
+    isSyncedCycle,
+    awaitingFirstTurn,
+    uiStamp: getUiStamp(),
+    bootId: BOOT_ID,
+    activeConversationId: activeConv || null,
+    totals: {
+      conversations: g.conversations,
+      requests: g.requests,
+      uncachedInput: g.uncachedInput,
+      cacheRead: g.cacheRead,
+      output: g.output,
+      effectiveTokens,
+      allPromptTokens,
+      cacheHitPct,
+    },
+    families: {
+      gemini: { ...families.gemini, effectiveTokens: families.gemini.uncachedInput + families.gemini.output },
+      claude_gpt: { ...families.claude_gpt, effectiveTokens: families.claude_gpt.uncachedInput + families.claude_gpt.output },
+    },
+    plan: {
+      id: prefs.plan,
+      label: PLAN_PRESETS[prefs.plan]?.label || 'Google AI Pro',
+      presets: PLAN_PRESETS,
+    },
+    reference: {
+      targetTokens: refTarget,
+      pct: refPct,
+      calibrated: calValid ? cal : null,
+    },
+    resetInMs,
+    oldestStepMs: Number.isFinite(oldestStepMs) ? oldestStepMs : null,
+    newestStepMs: newestStepMs || null,
+    buckets,
+    byModel,
+    conversations: convList.slice(0, 30),
+    history: loadHistory().slice(0, 60),
+    prefs,
+  };
+
+  windowCache.set(normKind, { at: now, prefsVer: prefsVersion, historyVer: historyVersion, brainSig, payload });
+  const activeChat = buildCompactChatSummary(activeConv, prefs);
+  return { ...payload, activeConversationId: activeChat.conversationId || activeConv || null, activeChat };
+}
+
+function buildRolling5hPayload(activeConv) {
+  return buildWindowPayload('5h', activeConv);
+}
+
+function buildMiniPayload(requestedConv) {
+  const w5 = buildWindowPayload('5h', requestedConv);
+  const w7 = buildWindowPayload('7d', requestedConv);
+  return {
+    uiStamp: w5.uiStamp,
+    bootId: w5.bootId,
+    prefs: w5.prefs,
+    activeChat: w5.activeChat,
+    q5h: {
+      eff: w5.totals?.effectiveTokens || 0,
+      target: w5.reference?.targetTokens || 0,
+      pct: w5.reference?.pct || 0,
+      resetInMs: w5.resetInMs || 0,
+      isSyncedCycle: Boolean(w5.isSyncedCycle),
+      awaitingFirstTurn: Boolean(w5.awaitingFirstTurn),
+    },
+    q7d: {
+      eff: w7.totals?.effectiveTokens || 0,
+      target: w7.reference?.targetTokens || 0,
+      pct: w7.reference?.pct || 0,
+      resetInMs: w7.resetInMs || 0,
+      isSyncedCycle: Boolean(w7.isSyncedCycle),
+      awaitingFirstTurn: Boolean(w7.awaitingFirstTurn),
+    },
+  };
+}
+
+function readStatic(file) {
+  return readFileSync(join(__dirname, file), 'utf-8');
+}
+
+function handlePrefsQuery(data) {
+  if (data.calibrate) {
+    try {
+      const req = JSON.parse(data.calibrate);
+      const kind = req?.kind === '7d' ? '7d' : '5h';
+      const leftPct = Number(req?.leftPct);
+      if (!Number.isFinite(leftPct) || leftPct < 0 || leftPct >= 100) {
+        return { ok: false, prefs: loadPrefs() };
+      }
+      const snap = buildWindowPayload(kind, '');
+      const curTokens = snap.totals?.effectiveTokens || 0;
+      const curPrefs = loadPrefs();
+      const calKey = kind === '7d' ? 'cal7d' : 'cal5h';
+      const targetKey = kind === '7d' ? 'weeklyTarget' : 'rolling5hTarget';
+      const prev = curPrefs[calKey];
+
+      const presetTarget = PLAN_PRESETS[curPrefs.plan]?.[kind === '7d' ? 'target7d' : 'target5h'] || 0;
+      const deltaTokens = prev ? curTokens - prev.tokens : 0;
+      const deltaPct = prev ? prev.leftPct - leftPct : 0;
+      let estimatedTarget = null;
+      let method = 'anchor';
+      if (
+        prev &&
+        deltaTokens >= 200_000 &&
+        deltaPct >= 10 &&
+        (!snap.isSyncedCycle || Math.abs((prev.resetAtMs || 0) - (snap.windowEndMs || 0)) < 120_000)
+      ) {
+        const candidate = Math.round(deltaTokens / (deltaPct / 100));
+        const saneMin = Math.max(curTokens, presetTarget ? Math.round(presetTarget * 0.35) : 500_000);
+        const saneMax = presetTarget ? Math.round(presetTarget * 3) : 500_000_000;
+        if (candidate >= saneMin && candidate <= saneMax) {
+          estimatedTarget = candidate;
+          method = 'delta';
+        }
+      }
+
+      const patch = {
+        [calKey]: {
+          tokens: curTokens,
+          leftPct,
+          resetAtMs: snap.isSyncedCycle ? snap.windowEndMs : 0,
+        },
+      };
+      if (estimatedTarget && estimatedTarget >= 10_000) {
+        patch[targetKey] = estimatedTarget;
+      }
+      return { ok: true, method, estimatedTarget, prefs: savePrefs(patch) };
+    } catch {
+      return { ok: false, prefs: loadPrefs() };
+    }
+  }
+  if (data.set) {
+    try {
+      const patch = JSON.parse(data.set);
+      const cur = loadPrefs();
+      const now = Date.now();
+      if (
+        patch?.cycleResetAtMs !== undefined &&
+        cur.cycleResetAtMs > 0 &&
+        Math.abs((Number(patch.cycleResetAtMs) || 0) - cur.cycleResetAtMs) > 120_000
+      ) {
+        const w5 = WINDOW_SPECS['5h'];
+        recordCycleHistory('5h', cur.cycleResetAtMs - w5.windowMs, Math.min(cur.cycleResetAtMs, now), cur, 'manual_reset', now);
+      }
+      if (
+        patch?.weeklyResetAtMs !== undefined &&
+        cur.weeklyResetAtMs > 0 &&
+        Math.abs((Number(patch.weeklyResetAtMs) || 0) - cur.weeklyResetAtMs) > 120_000
+      ) {
+        const w7 = WINDOW_SPECS['7d'];
+        recordCycleHistory('7d', cur.weeklyResetAtMs - w7.windowMs, Math.min(cur.weeklyResetAtMs, now), cur, 'manual_reset', now);
+      }
+      return { ok: true, prefs: savePrefs(patch) };
+    } catch {
+      return { ok: false, prefs: loadPrefs() };
+    }
+  }
+  return { ok: true, prefs: loadPrefs() };
+}
+
+function handleHistoryQuery(data) {
+  const action = data?.action || 'list';
+  if (action === 'snapshot') {
+    const kind = data?.kind === '7d' ? '7d' : '5h';
+    const snap = buildWindowPayload(kind, '');
+    const prefs = loadPrefs();
+    const cutoffMs = Number(data?.cutoffMs) > 0 ? Number(data.cutoffMs) : snap.cutoffMs;
+    const endMs = Number(data?.endMs) > 0 ? Number(data.endMs) : (snap.windowEndMs || Date.now());
+    const validReasons = new Set(['auto_reset', 'manual_reset', 'manual_snapshot']);
+    const reason = validReasons.has(data?.reason) ? data.reason : 'manual_snapshot';
+    const calKey = kind === '7d' ? 'cal7d' : 'cal5h';
+    const targetKey = WINDOW_SPECS[kind].targetKey;
+    const overridePrefs = { ...prefs };
+    if (Number(data?.targetTokens) >= 10_000) {
+      overridePrefs[targetKey] = Math.round(Number(data.targetTokens));
+    }
+    if (data?.calLeftPct !== undefined && data?.calTokens !== undefined) {
+      overridePrefs[calKey] = {
+        leftPct: Number(data.calLeftPct),
+        tokens: Number(data.calTokens),
+        resetAtMs: endMs,
+      };
+    }
+    const entry = recordCycleHistory(kind, cutoffMs, endMs, overridePrefs, reason, Date.now());
+    return { ok: true, entry, history: loadHistory() };
+  }
+  if (action === 'delete' && data?.id) {
+    const next = loadHistory().filter((h) => h.id !== data.id);
+    return { ok: true, history: saveHistory(next) };
+  }
+  if (action === 'clear') {
+    return { ok: true, history: saveHistory([]) };
+  }
+  return { ok: true, history: loadHistory() };
+}
+
+let lastMiniLaunchAt = 0;
+
+function findBrowserExecutable() {
+  const home = homedir();
+  if (process.platform === 'win32') {
+    const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const pf = process.env.ProgramFiles || 'C:\\Program Files';
+    const localApp = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local');
+    const candidates = [
+      join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      join(localApp, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      join(localApp, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    ];
+    return candidates.find((p) => existsSync(p)) || null;
+  }
+  if (process.platform === 'darwin') {
+    const candidates = [
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    ];
+    return candidates.find((p) => existsSync(p)) || 'open';
+  }
+  const candidates = [
+    '/usr/bin/microsoft-edge',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ];
+  return candidates.find((p) => existsSync(p)) || 'xdg-open';
+}
+
+function launchMiniBarWindow() {
+  const now = Date.now();
+  if (now - lastMiniLaunchAt < 1500) {
+    return Promise.resolve({ ok: true, launched: false, debounced: true });
+  }
+  lastMiniLaunchAt = now;
+
+  const browser = findBrowserExecutable();
+  if (!browser) {
+    return Promise.resolve({ ok: false, error: 'Edge/Chrome not found' });
+  }
+
+  const miniUrl = `http://127.0.0.1:${FIXED_PORT || 47890}/mini`;
+  let args;
+  if (browser === 'open' || browser === 'xdg-open') {
+    args = [miniUrl];
+  } else {
+    const profileDir =
+      process.platform === 'win32'
+        ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'AntigravityContextMini')
+        : join(homedir(), '.cache', 'antigravity-context-mini');
+    args = [
+      `--app=${miniUrl}`,
+      '--new-window',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--window-size=520,116',
+      '--window-position=24,24',
+      `--user-data-dir=${profileDir}`,
+    ];
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    try {
+      const child = spawn(browser, args, {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      });
+      child.on('error', (err) => {
+        if (!settled) {
+          settled = true;
+          resolve({ ok: false, error: err?.message || String(err) });
+        }
+      });
+      child.unref();
+      setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve({ ok: true, launched: true, pid: child.pid || null, browser });
+        }
+      }, 250);
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        resolve({ ok: false, error: err?.message || String(err) });
+      }
+    }
+  });
+}
+
+function resolveConversationId(requested, fallbackConv) {
+  if (requested && requested !== 'auto' && ID_RE.test(requested)) return requested;
+  if (requested === 'auto' || !fallbackConv) {
+    return listRecentConversations()[0]?.id || '';
+  }
+  return fallbackConv;
+}
+
+function startStandaloneHttpServer(port) {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    const path = url.pathname;
+    if (path === '/' || path === '/index.html' || path === '/mini') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(readStatic('index.html'));
+      return;
+    }
+    if (path === '/preload.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end('window.sidecar = window.sidecar || {};');
+      return;
+    }
+    if (path === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, port: server.address()?.port || port }));
+      return;
+    }
+    if (path === '/api/open-mini') {
+      launchMiniBarWindow().then((result) => {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(result));
+      });
+      return;
+    }
+    if (STATIC[path]) {
+      const [file, contentType] = STATIC[path];
+      res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-store' });
+      res.end(readStatic(file));
+      return;
+    }
+    if (path === '/api/context') {
+      const conv = resolveConversationId(
+        url.searchParams.get('conversationId') || '',
+        process.env.ANTIGRAVITY_CONVERSATION_ID || '',
+      );
+      const etag = url.searchParams.get('etag') || '';
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(buildContextPayload(conv, etag)));
+      return;
+    }
+    if (path === '/api/conversations') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ conversations: listRecentConversations() }));
+      return;
+    }
+    if (path === '/api/rolling5h') {
+      const conv = resolveConversationId(url.searchParams.get('conversationId') || '', '');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(buildWindowPayload('5h', conv)));
+      return;
+    }
+    if (path === '/api/window') {
+      const kind = url.searchParams.get('kind') === '7d' ? '7d' : '5h';
+      const conv = resolveConversationId(url.searchParams.get('conversationId') || '', '');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(buildWindowPayload(kind, conv)));
+      return;
+    }
+    if (path === '/api/mini') {
+      const conv = resolveConversationId(url.searchParams.get('conversationId') || '', '');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(buildMiniPayload(conv)));
+      return;
+    }
+    if (path === '/api/prefs') {
+      const data = Object.fromEntries(url.searchParams.entries());
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(handlePrefsQuery(data)));
+      return;
+    }
+    if (path === '/api/history') {
+      const data = Object.fromEntries(url.searchParams.entries());
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(handleHistoryQuery(data)));
+      return;
+    }
+    res.writeHead(404).end('Not found');
+  });
+
+  server.on('error', (err) => {
+    console.warn(`[context-window] fixed port ${port} unavailable: ${err.message}`);
+  });
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`[context-window] mini/standalone server listening on http://127.0.0.1:${server.address().port}`);
+  });
+  return server;
+}
+
+const hasSidecarEnv = Boolean(
+  process.env.ANTIGRAVITY_SIDECAR_WEB_PORT &&
+  process.env.ANTIGRAVITY_LS_ADDRESS &&
+  process.env.ANTIGRAVITY_CSRF_TOKEN &&
+  !process.argv.some((a) => a.startsWith('--port=')),
+);
+
+let sdk = null;
+if (hasSidecarEnv) {
+  try {
+    sdk = await import('sidecar_sdk');
+  } catch {
+    sdk = null;
+  }
+}
+
+if (sdk?.SidecarApp && hasSidecarEnv) {
+  const { SidecarApp, Response } = sdk;
+  const app = new SidecarApp();
+
+  app.page('/', () => new Response(readStatic('index.html'), {
+    contentType: 'text/html; charset=utf-8',
+    headers: { 'Cache-Control': 'no-store' },
+  }));
+  app.page('/mini', () => new Response(readStatic('index.html'), {
+    contentType: 'text/html; charset=utf-8',
+    headers: { 'Cache-Control': 'no-store' },
+  }));
+  for (const [route, [file, contentType]] of Object.entries(STATIC)) {
+    app.api(route, () => new Response(readStatic(file), {
+      contentType,
+      headers: { 'Cache-Control': 'no-store' },
+    }), 'GET');
+  }
+
+  app.api(
+    '/api/context',
+    (data) => {
+      const conv = resolveConversationId(data.conversationId, app.config?.conversationId || '');
+      return buildContextPayload(conv, data.etag);
+    },
+    'GET',
+  );
+
+  app.api('/api/conversations', () => ({ conversations: listRecentConversations() }), 'GET');
+  app.api(
+    '/api/rolling5h',
+    (data) => buildWindowPayload('5h', resolveConversationId(data.conversationId, app.config?.conversationId || '')),
+    'GET',
+  );
+  app.api(
+    '/api/window',
+    (data) => buildWindowPayload(data.kind === '7d' ? '7d' : '5h', resolveConversationId(data.conversationId, app.config?.conversationId || '')),
+    'GET',
+  );
+  app.api(
+    '/api/mini',
+    (data) => buildMiniPayload(resolveConversationId(data.conversationId, app.config?.conversationId || '')),
+    'GET',
+  );
+  app.api('/api/prefs', handlePrefsQuery, 'GET');
+  app.api('/api/history', handleHistoryQuery, 'GET');
+  app.api('/api/health', () => ({ ok: true }), 'GET');
+  app.api('/api/open-mini', () => launchMiniBarWindow(), 'GET');
+
+  app.run();
+  let fixedServer = null;
+  if (FIXED_PORT > 0) {
+    fixedServer = startStandaloneHttpServer(FIXED_PORT);
+  }
+  // Auto-restart when main.mjs itself is updated on disk (Antigravity restart_policy: "always" respawns it).
+  if (STARTUP_MTIME > 0) {
+    let restarting = false;
+    setInterval(() => {
+      if (restarting) return;
+      const curMtime = statOf(__filename).mtime;
+      if (curMtime > 0 && curMtime !== STARTUP_MTIME) {
+        restarting = true;
+        setTimeout(() => {
+          try { fixedServer?.close(); } catch {}
+          process.exit(1);
+        }, 400);
+      }
+    }, 2500).unref();
+  }
+} else {
+  const portArg = process.argv.find((a) => a.startsWith('--port='));
+  const port = portArg
+    ? Number(portArg.slice('--port='.length))
+    : Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT ?? FIXED_PORT);
+  startStandaloneHttpServer(Number.isFinite(port) ? port : FIXED_PORT);
+}

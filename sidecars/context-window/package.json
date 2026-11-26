@@ -1,0 +1,6 @@
+{
+  "name": "context-window-sidecar",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Live Context Window UI sidecar for Antigravity Desktop"
+}
