@@ -1,0 +1,11 @@
+{
+  "context-window-agent-lang": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agent-lang.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -5,6 +5,7 @@ A lightweight, zero-dependency UI sidecar plugin for **Google Antigravity Deskto
 - **5-Hour Limit (`5h Limit`) & Weekly Limit (`Weekly Limit`)**: primary quota dashboard aggregating Gemini Models usage across local conversations (with Claude/GPT tracked separately), **Plan presets** (`Free`, `Google AI Plus`, `Google AI Pro`, `Google AI Ultra`), exact `"Resets in"` sync + 1-click **"Just reset"**, **`% left` anchoring & delta calibration**, and persistent **Quota History** across cycles (`1% ≈ tokens` comparison).
 - **Compact Active-Chat Context Strip**: lightweight 1-line bar at the top showing the current chat's Context Window usage (`%`, `used / limit`, Cache Hit %, and compaction alert) without cluttering the quota dashboard.
 - **Floating Mini Bar**: compact 2-row always-available window (`http://127.0.0.1:47890/mini`) displaying active-chat Context Window + live `5h` and `7d` quota remaining/reset timers.
+- **Global Agent Reply Language**: built-in `PreInvocation` hook lets you switch Antigravity Agent's reply/planning language (`Auto`, `Tiếng Việt`, `English`, `日本語`, `한국어`, `中文`) globally from Settings without per-project `GEMINI.md` files.
 - **Obsidian Earth & Light Themes**: automatically follows Antigravity / OS Light & Dark mode (`Auto`), featuring a warm brown-black + platinum-gold dark theme (`Obsidian Earth`) and a clean light theme, plus optional custom wallpaper URL.
 
 ## Install

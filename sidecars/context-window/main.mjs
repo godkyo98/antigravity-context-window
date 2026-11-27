@@ -130,6 +130,7 @@ const PLAN_PRESETS = {
 
 const DEFAULT_PREFS = {
   lang: 'vi',
+  agentLang: 'auto',
   theme: 'auto',
   plan: 'pro',
   planConfigured: false,
@@ -148,6 +149,7 @@ const DEFAULT_PREFS = {
 let prefsVersion = 1;
 const VALID_THEMES = new Set(['auto', 'light', 'midnight']);
 const VALID_PLANS = new Set(['free', 'plus', 'pro', 'ultra']);
+const VALID_AGENT_LANGS = new Set(['auto', 'vi', 'en', 'ja', 'ko', 'zh']);
 function normalizeTheme(t) {
   if (VALID_THEMES.has(t)) return t;
   // Migrate legacy 4-theme values to auto system sync
@@ -174,6 +176,7 @@ function loadPrefs() {
     const wkReset = Number(parsed?.weeklyResetAtMs);
     return {
       lang: parsed?.lang === 'en' ? 'en' : 'vi',
+      agentLang: VALID_AGENT_LANGS.has(parsed?.agentLang) ? parsed.agentLang : 'auto',
       theme: normalizeTheme(parsed?.theme),
       plan,
       planConfigured: Boolean(parsed?.planConfigured),
@@ -206,6 +209,7 @@ function savePrefs(patch) {
   const patchWkReset = Number(patch?.weeklyResetAtMs);
   const next = {
     lang: patch?.lang === 'en' ? 'en' : patch?.lang === 'vi' ? 'vi' : cur.lang,
+    agentLang: VALID_AGENT_LANGS.has(patch?.agentLang) ? patch.agentLang : cur.agentLang,
     theme: VALID_THEMES.has(patch?.theme) ? patch.theme : cur.theme,
     plan: nextPlan,
     planConfigured:
@@ -268,6 +272,13 @@ function savePrefs(patch) {
     prefsVersion += 1;
   } catch {
     // Ignore write failure in read-only environments.
+  }
+  try {
+    const hookCfgDir = join(__dirname, '.data');
+    mkdirSync(hookCfgDir, { recursive: true });
+    writeFileSync(join(hookCfgDir, 'agent-lang.json'), JSON.stringify({ agentLang: next.agentLang, updatedAt: Date.now() }), 'utf-8');
+  } catch {
+    // Ignore if plugin folder is read-only.
   }
   return next;
 }

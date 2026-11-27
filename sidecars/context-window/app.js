@@ -18,6 +18,9 @@
       warnLabel: 'Cảnh báo (%)',
       critLabel: 'Nguy hiểm (%)',
       bgLabel: 'Hình nền tùy chỉnh (URL ảnh hoặc để trống)',
+      agentLangLabel: 'Ngôn ngữ trả lời của Agent (toàn cục):',
+      agentLangAuto: 'Tự động',
+      agentLangHint: 'Tự áp dụng cho chat mới & lượt kế tiếp qua Antigravity hook.',
       clearBtn: 'Xóa',
       emptyTitle: 'Đang chờ dữ liệu cuộc hội thoại…',
       emptyDesc: 'Mở một cuộc hội thoại hoặc gửi tin nhắn đầu tiên để theo dõi ống nghiệm Context Window.',
@@ -111,6 +114,9 @@
       warnLabel: 'Warn (%)',
       critLabel: 'Critical (%)',
       bgLabel: 'Custom Wallpaper (image URL or empty)',
+      agentLangLabel: 'Agent Reply Language (global):',
+      agentLangAuto: 'Auto',
+      agentLangHint: 'Applies automatically to new chats & next turns via Antigravity hook.',
       clearBtn: 'Clear',
       emptyTitle: 'Waiting for conversation telemetry…',
       emptyDesc: 'Open a conversation or send a prompt to watch the Context Window vial live.',
@@ -558,6 +564,10 @@
 
     $('warn-pct-input').value = warnPct;
     $('crit-pct-input').value = critPct;
+    const curAgentLang = prefs?.agentLang || 'auto';
+    document.querySelectorAll('#agent-lang-presets .preset-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.agentLang === curAgentLang);
+    });
     if (prefs?.bgImage !== undefined) {
       $('bg-image-input').value = prefs.bgImage || '';
       applyBackgroundImage(prefs.bgImage);
@@ -906,6 +916,14 @@
     const plan = btn.dataset.plan;
     if (!plan) return;
     savePrefsPatch({ plan }).then(() => pollWindow(state.viewScope));
+  });
+
+  $('agent-lang-presets').addEventListener('click', (e) => {
+    const btn = e.target.closest('.preset-btn');
+    if (!btn) return;
+    const agentLang = btn.dataset.agentLang;
+    if (!agentLang) return;
+    savePrefsPatch({ agentLang }).then(() => pollWindow(state.viewScope));
   });
 
   $('r5-sync-btn').addEventListener('click', () => {

@@ -1,8 +1,8 @@
 {
   "name": "context-window",
   "displayName": "Context Window",
-  "version": "1.1.0",
-  "description": "5-hour & Weekly quota monitor for Antigravity Desktop with a compact live Context Window strip, Free/Plus/Pro/Ultra presets, % left calibration, quota history, and 2-row floating Mini Bar.",
+  "version": "1.2.0",
+  "description": "5-hour & Weekly quota monitor for Antigravity Desktop with a compact live Context Window strip, Free/Plus/Pro/Ultra presets, % left calibration, quota history, 2-row floating Mini Bar, and global Agent Reply Language control.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Kyo"
@@ -16,7 +16,9 @@
     "quota",
     "token-monitor",
     "usage",
-    "sidecar"
+    "sidecar",
+    "hooks",
+    "language"
   ],
   "suggestedPrompts": [
     "Open the Context Window panel to track 5h and Weekly quota",
