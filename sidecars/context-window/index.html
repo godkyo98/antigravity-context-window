@@ -28,8 +28,8 @@
       <a id="mini-expand-btn" href="/" target="_blank" rel="noopener noreferrer" class="icon-btn mini-btn" title="Mở giao diện đầy đủ">↗</a>
     </div>
     <div class="mini-row mini-quota-row">
-      <div class="mini-q-item" title="5h Quota">
-        <span class="mini-q-label">5h</span>
+      <div class="mini-q-item" id="mini-5h-item" title="5h Quota">
+        <span id="mini-5h-label" class="mini-q-label">5h</span>
         <div id="mini-5h-track" class="mini-track mini-q-track">
           <div id="mini-5h-fill" class="bar-seg bar-cached" style="width: 0%"></div>
         </div>
@@ -37,8 +37,8 @@
         <span id="mini-5h-reset" class="mini-q-reset">—</span>
       </div>
       <span class="mini-q-sep" aria-hidden="true">·</span>
-      <div class="mini-q-item" title="Weekly Quota">
-        <span class="mini-q-label">7d</span>
+      <div class="mini-q-item" id="mini-7d-item" title="Weekly Quota">
+        <span id="mini-7d-label" class="mini-q-label">7d</span>
         <div id="mini-7d-track" class="mini-track mini-q-track">
           <div id="mini-7d-fill" class="bar-seg bar-fresh" style="width: 0%"></div>
         </div>
@@ -86,159 +86,6 @@
           <button type="button" role="tab" id="view-tab-7d" class="view-tab" aria-selected="false" data-i18n="view7d">Hạn mức tuần</button>
         </div>
       </div>
-
-      <section id="settings-panel" class="card settings-panel hidden" aria-label="Settings">
-        <!-- Plan selector (available in Settings across all tabs) -->
-        <div id="settings-plan" class="settings-scope">
-          <div class="settings-row">
-            <span class="settings-label" data-i18n="planLabel">Gói tài khoản (chọn theo Models &amp; Usage — plugin không tự đọc được):</span>
-            <div class="preset-group" id="plan-presets">
-              <button type="button" class="preset-btn" data-plan="free">Free</button>
-              <button type="button" class="preset-btn" data-plan="plus">Google AI Plus</button>
-              <button type="button" class="preset-btn" data-plan="pro">Google AI Pro</button>
-              <button type="button" class="preset-btn" data-plan="ultra">Google AI Ultra</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Settings for 5h Rolling -->
-        <div id="settings-5h" class="settings-scope">
-          <div class="settings-row">
-            <span class="settings-label" data-i18n="r5SyncLabel">Đồng bộ "Resets in" (theo Usage):</span>
-            <div class="r5-sync-group">
-              <input id="r5-sync-h" type="number" min="0" max="5" placeholder="h" title="Giờ còn lại">
-              <span class="muted">h</span>
-              <input id="r5-sync-m" type="number" min="0" max="59" placeholder="m" title="Phút còn lại">
-              <span class="muted">m</span>
-              <button id="r5-sync-btn" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
-              <button id="r5-just-reset" type="button" class="ghost-btn small-btn" title="Bắt đầu chu kỳ 5h mới từ lúc này (0%)" data-i18n="justResetBtn">Mới reset</button>
-              <button id="r5-sync-clear" type="button" class="ghost-btn small-btn" title="Quay về trượt 5h tự động" data-i18n="resetBtn">Mặc định</button>
-            </div>
-          </div>
-
-          <div class="settings-row">
-            <span class="settings-label" data-i18n="calLabel">Đối chiếu theo "% left" trên Usage:</span>
-            <div class="r5-sync-group">
-              <input id="r5-cal-left" type="number" min="0" max="99" placeholder="85" title="% left hiện tại">
-              <span class="muted">% left</span>
-              <button id="r5-cal-btn" type="button" class="small-btn" data-i18n="calBtn">Đối chiếu</button>
-              <button id="r5-cal-clear" type="button" class="ghost-btn small-btn hidden" data-i18n="clearBtn">Xóa</button>
-            </div>
-            <span id="r5-cal-status" class="muted hidden" style="font-size:10.5px;"></span>
-          </div>
-
-          <div class="settings-row">
-            <span class="settings-label" data-i18n="r5RefLabel">Mốc tham chiếu 5h (Input mới + Output):</span>
-            <div class="preset-group" id="r5-presets">
-              <button type="button" class="preset-btn" data-target="1000000">1M</button>
-              <button type="button" class="preset-btn" data-target="5000000">5M</button>
-              <button type="button" class="preset-btn" data-target="10000000">10M</button>
-              <button type="button" class="preset-btn" data-target="25000000">25M</button>
-              <button type="button" class="preset-btn" data-target="50000000">50M</button>
-            </div>
-            <div class="custom-limit-row">
-              <input id="r5-custom-target-input" type="number" min="10000" step="100000" placeholder="Custom tokens">
-              <button id="r5-apply-target" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Settings for Weekly Limit -->
-        <div id="settings-7d" class="settings-scope hidden">
-          <div class="settings-row">
-            <span class="settings-label" data-i18n="w7SyncLabel">Đồng bộ "Resets in" tuần (theo Usage):</span>
-            <div class="r5-sync-group">
-              <input id="w7-sync-d" type="number" min="0" max="7" placeholder="d" title="Ngày còn lại">
-              <span class="muted">d</span>
-              <input id="w7-sync-h" type="number" min="0" max="23" placeholder="h" title="Giờ còn lại">
-              <span class="muted">h</span>
-              <button id="w7-sync-btn" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
-              <button id="w7-just-reset" type="button" class="ghost-btn small-btn" title="Bắt đầu chu kỳ tuần mới từ lúc này (0%)" data-i18n="justResetBtn">Mới reset</button>
-              <button id="w7-sync-clear" type="button" class="ghost-btn small-btn" title="Quay về trượt 7 ngày tự động" data-i18n="resetBtn">Mặc định</button>
-            </div>
-          </div>
-
-          <div class="settings-row">
-            <span class="settings-label" data-i18n="calLabel">Đối chiếu theo "% left" trên Usage:</span>
-            <div class="r5-sync-group">
-              <input id="w7-cal-left" type="number" min="0" max="99" placeholder="25" title="% left hiện tại">
-              <span class="muted">% left</span>
-              <button id="w7-cal-btn" type="button" class="small-btn" data-i18n="calBtn">Đối chiếu</button>
-              <button id="w7-cal-clear" type="button" class="ghost-btn small-btn hidden" data-i18n="clearBtn">Xóa</button>
-            </div>
-            <span id="w7-cal-status" class="muted hidden" style="font-size:10.5px;"></span>
-          </div>
-
-          <div class="settings-row">
-            <span class="settings-label" data-i18n="w7RefLabel">Mốc tham chiếu tuần (Input mới + Output):</span>
-            <div class="preset-group" id="w7-presets">
-              <button type="button" class="preset-btn" data-target="10000000">10M</button>
-              <button type="button" class="preset-btn" data-target="25000000">25M</button>
-              <button type="button" class="preset-btn" data-target="50000000">50M</button>
-              <button type="button" class="preset-btn" data-target="100000000">100M</button>
-              <button type="button" class="preset-btn" data-target="250000000">250M</button>
-            </div>
-            <div class="custom-limit-row">
-              <input id="w7-custom-target-input" type="number" min="10000" step="1000000" placeholder="Custom tokens">
-              <button id="w7-apply-target" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Compact Context Limit Setting (for the active chat strip) -->
-        <div id="settings-chat" class="settings-scope">
-          <div class="settings-row">
-            <span class="settings-label" data-i18n="limitLabel">Giới hạn Context (model hiện tại)</span>
-            <div class="preset-group" id="limit-presets">
-              <button type="button" class="preset-btn" data-limit="128000">128K</button>
-              <button type="button" class="preset-btn" data-limit="200000">200K</button>
-              <button type="button" class="preset-btn" data-limit="512000">512K</button>
-              <button type="button" class="preset-btn" data-limit="1000000">1M</button>
-              <button type="button" class="preset-btn" data-limit="2000000">2M</button>
-            </div>
-            <div class="custom-limit-row">
-              <input id="custom-limit-input" type="number" min="1000" step="1000" placeholder="Custom tokens">
-              <button id="btn-apply-limit" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
-              <button id="btn-reset-limit" type="button" class="ghost-btn small-btn" data-i18n="resetBtn">Mặc định</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Shared Thresholds & Wallpaper -->
-        <div class="settings-row settings-inline">
-          <label class="field-inline">
-            <span data-i18n="warnLabel">Cảnh báo (%)</span>
-            <input id="warn-pct-input" type="number" min="10" max="98" value="75">
-          </label>
-          <label class="field-inline">
-            <span data-i18n="critLabel">Nguy hiểm (%)</span>
-            <input id="crit-pct-input" type="number" min="15" max="99" value="90">
-          </label>
-        </div>
-
-        <div class="settings-row">
-          <span class="settings-label" data-i18n="bgLabel">Hình nền tùy chỉnh (URL ảnh hoặc để trống)</span>
-          <div class="custom-limit-row">
-            <input id="bg-image-input" type="url" placeholder="https://... hoặc để trống">
-            <button id="btn-apply-bg" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
-            <button id="btn-clear-bg" type="button" class="ghost-btn small-btn" data-i18n="clearBtn">Xóa</button>
-          </div>
-        </div>
-
-        <!-- Global Agent Reply Language (Antigravity Hook) -->
-        <div class="settings-row">
-          <span class="settings-label" data-i18n="agentLangLabel">Ngôn ngữ trả lời của Agent (toàn cục):</span>
-          <div class="preset-group" id="agent-lang-presets">
-            <button type="button" class="preset-btn" data-agent-lang="auto" data-i18n="agentLangAuto">Tự động</button>
-            <button type="button" class="preset-btn" data-agent-lang="vi">Tiếng Việt</button>
-            <button type="button" class="preset-btn" data-agent-lang="en">English</button>
-            <button type="button" class="preset-btn" data-agent-lang="ja">日本語</button>
-            <button type="button" class="preset-btn" data-agent-lang="ko">한국어</button>
-            <button type="button" class="preset-btn" data-agent-lang="zh">中文</button>
-          </div>
-          <span class="muted" style="font-size:10.5px;" data-i18n="agentLangHint">Tự áp dụng cho chat mới &amp; lượt kế tiếp qua Antigravity hook.</span>
-        </div>
-      </section>
     </header>
 
     <main id="content" class="content">
@@ -306,6 +153,16 @@
 
         <section class="card prism-card rolling-hero" aria-label="Quota Usage">
           <div class="prism-refract" aria-hidden="true"></div>
+          <div id="pool-switcher" class="pool-switcher" role="tablist" aria-label="Quota Pool">
+            <button type="button" role="tab" id="pool-tab-gemini" class="pool-tab active" aria-selected="true">
+              <span data-i18n="poolGemini">Gemini</span>
+              <span id="pool-badge-gemini" class="pool-badge hidden">0</span>
+            </button>
+            <button type="button" role="tab" id="pool-tab-cgpt" class="pool-tab" aria-selected="false">
+              <span data-i18n="poolCgpt">Claude / GPT</span>
+              <span id="pool-badge-cgpt" class="pool-badge hidden">0</span>
+            </button>
+          </div>
           <div class="hero-top">
             <div class="hero-pct-wrap">
               <span id="r5-effective" class="hero-pct">0</span>
@@ -379,6 +236,208 @@
         </section>
       </div>
     </main>
+
+    <!-- Floating Settings Sheet (overlay — does not push dashboard) -->
+    <div id="settings-panel" class="settings-backdrop hidden" role="dialog" aria-modal="true" aria-label="Settings">
+      <div class="card settings-sheet">
+        <div class="settings-head">
+          <span class="settings-title" data-i18n="settingsTitle">Cài đặt</span>
+          <div class="settings-tabs" role="tablist" aria-label="Settings Sections">
+            <button type="button" role="tab" id="settings-tab-quota" class="settings-tab active" aria-selected="true" data-i18n="settingsTabQuota">Hạn mức</button>
+            <button type="button" role="tab" id="settings-tab-general" class="settings-tab" aria-selected="false" data-i18n="settingsTabGeneral">Chat &amp; Chung</button>
+          </div>
+          <button id="btn-settings-close" type="button" class="icon-btn settings-close" title="Đóng (Esc)" aria-label="Close">✕</button>
+        </div>
+
+        <div class="settings-body">
+          <!-- Tab 1: Quota Pool & Reset Sync -->
+          <div id="settings-pane-quota" class="settings-pane">
+            <div id="settings-pool-banner" class="settings-pool-banner"></div>
+
+            <!-- Settings for 5h Rolling -->
+            <div id="settings-5h" class="settings-scope">
+              <div class="settings-group">
+                <div class="settings-row">
+                  <span class="settings-label" data-i18n="r5SyncLabel">Đồng bộ "Resets in" (theo Usage):</span>
+                  <div class="r5-sync-group">
+                    <input id="r5-sync-h" type="number" min="0" max="5" placeholder="h" title="Giờ còn lại">
+                    <span class="muted">h</span>
+                    <input id="r5-sync-m" type="number" min="0" max="59" placeholder="m" title="Phút còn lại">
+                    <span class="muted">m</span>
+                    <button id="r5-sync-btn" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+                    <button id="r5-just-reset" type="button" class="ghost-btn small-btn" title="Bắt đầu chu kỳ 5h mới từ lúc này (0%)" data-i18n="justResetBtn">Mới reset</button>
+                    <button id="r5-sync-clear" type="button" class="ghost-btn small-btn" title="Quay về trượt 5h tự động" data-i18n="resetBtn">Mặc định</button>
+                  </div>
+                  <div class="r5-sync-group">
+                    <span class="muted" style="font-size:10.5px;" data-i18n="resetAtLabel">Đã reset lúc:</span>
+                    <input id="r5-reset-at" type="time" title="Giờ đã reset gần nhất (trong vòng 5h qua)">
+                    <button id="r5-reset-at-btn" type="button" class="ghost-btn small-btn" data-i18n="fromTimeBtn">Từ giờ đó</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-row">
+                  <span class="settings-label" data-i18n="calLabel">Đối chiếu theo "% left" trên Usage:</span>
+                  <div class="r5-sync-group">
+                    <input id="r5-cal-left" type="number" min="0" max="99" placeholder="85" title="% left hiện tại">
+                    <span class="muted">% left</span>
+                    <button id="r5-cal-btn" type="button" class="small-btn" data-i18n="calBtn">Đối chiếu</button>
+                    <button id="r5-cal-clear" type="button" class="ghost-btn small-btn hidden" data-i18n="clearBtn">Xóa</button>
+                  </div>
+                  <span id="r5-cal-status" class="muted hidden" style="font-size:10.5px;"></span>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-row">
+                  <span class="settings-label" data-i18n="r5RefLabel">Mốc tham chiếu 5h (Input mới + Output):</span>
+                  <div class="preset-group" id="r5-presets">
+                    <button type="button" class="preset-btn" data-target="1000000">1M</button>
+                    <button type="button" class="preset-btn" data-target="5000000">5M</button>
+                    <button type="button" class="preset-btn" data-target="10000000">10M</button>
+                    <button type="button" class="preset-btn" data-target="25000000">25M</button>
+                    <button type="button" class="preset-btn" data-target="50000000">50M</button>
+                  </div>
+                  <div class="custom-limit-row">
+                    <input id="r5-custom-target-input" type="number" min="10000" step="100000" placeholder="Custom tokens">
+                    <button id="r5-apply-target" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Settings for Weekly Limit -->
+            <div id="settings-7d" class="settings-scope hidden">
+              <div class="settings-group">
+                <div class="settings-row">
+                  <span class="settings-label" data-i18n="w7SyncLabel">Đồng bộ "Resets in" tuần (theo Usage):</span>
+                  <div class="r5-sync-group">
+                    <input id="w7-sync-d" type="number" min="0" max="7" placeholder="d" title="Ngày còn lại">
+                    <span class="muted">d</span>
+                    <input id="w7-sync-h" type="number" min="0" max="23" placeholder="h" title="Giờ còn lại">
+                    <span class="muted">h</span>
+                    <button id="w7-sync-btn" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+                    <button id="w7-just-reset" type="button" class="ghost-btn small-btn" title="Bắt đầu chu kỳ tuần mới từ lúc này (0%)" data-i18n="justResetBtn">Mới reset</button>
+                    <button id="w7-sync-clear" type="button" class="ghost-btn small-btn" title="Quay về trượt 7 ngày tự động" data-i18n="resetBtn">Mặc định</button>
+                  </div>
+                  <div class="r5-sync-group">
+                    <span class="muted" style="font-size:10.5px;" data-i18n="resetAtLabel">Đã reset lúc:</span>
+                    <input id="w7-reset-at-days" type="number" min="0" max="6" value="0" title="Số ngày trước (0 = hôm nay)">
+                    <span class="muted" style="font-size:10.5px;" data-i18n="daysAgoSuffix">ngày trước</span>
+                    <input id="w7-reset-at" type="time" title="Giờ đã reset (vd: 13:00)">
+                    <button id="w7-reset-at-btn" type="button" class="ghost-btn small-btn" data-i18n="fromTimeBtn">Từ giờ đó</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-row">
+                  <span class="settings-label" data-i18n="calLabel">Đối chiếu theo "% left" trên Usage:</span>
+                  <div class="r5-sync-group">
+                    <input id="w7-cal-left" type="number" min="0" max="99" placeholder="25" title="% left hiện tại">
+                    <span class="muted">% left</span>
+                    <button id="w7-cal-btn" type="button" class="small-btn" data-i18n="calBtn">Đối chiếu</button>
+                    <button id="w7-cal-clear" type="button" class="ghost-btn small-btn hidden" data-i18n="clearBtn">Xóa</button>
+                  </div>
+                  <span id="w7-cal-status" class="muted hidden" style="font-size:10.5px;"></span>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-row">
+                  <span class="settings-label" data-i18n="w7RefLabel">Mốc tham chiếu tuần (Input mới + Output):</span>
+                  <div class="preset-group" id="w7-presets">
+                    <button type="button" class="preset-btn" data-target="10000000">10M</button>
+                    <button type="button" class="preset-btn" data-target="25000000">25M</button>
+                    <button type="button" class="preset-btn" data-target="50000000">50M</button>
+                    <button type="button" class="preset-btn" data-target="100000000">100M</button>
+                    <button type="button" class="preset-btn" data-target="250000000">250M</button>
+                  </div>
+                  <div class="custom-limit-row">
+                    <input id="w7-custom-target-input" type="number" min="10000" step="1000000" placeholder="Custom tokens">
+                    <button id="w7-apply-target" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Plan selector -->
+            <div id="settings-plan" class="settings-scope settings-group">
+              <div class="settings-row">
+                <span class="settings-label" data-i18n="planLabel">Gói tài khoản (chọn theo Models &amp; Usage — plugin không tự đọc được):</span>
+                <div class="preset-group" id="plan-presets">
+                  <button type="button" class="preset-btn" data-plan="free">Free</button>
+                  <button type="button" class="preset-btn" data-plan="plus">Google AI Plus</button>
+                  <button type="button" class="preset-btn" data-plan="pro">Google AI Pro</button>
+                  <button type="button" class="preset-btn" data-plan="ultra">Google AI Ultra</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Chat Context & App Preferences -->
+          <div id="settings-pane-general" class="settings-pane hidden">
+            <div id="settings-chat" class="settings-scope settings-group">
+              <div class="settings-row">
+                <span class="settings-label" data-i18n="limitLabel">Giới hạn Context (model hiện tại)</span>
+                <div class="preset-group" id="limit-presets">
+                  <button type="button" class="preset-btn" data-limit="128000">128K</button>
+                  <button type="button" class="preset-btn" data-limit="200000">200K</button>
+                  <button type="button" class="preset-btn" data-limit="512000">512K</button>
+                  <button type="button" class="preset-btn" data-limit="1000000">1M</button>
+                  <button type="button" class="preset-btn" data-limit="2000000">2M</button>
+                </div>
+                <div class="custom-limit-row">
+                  <input id="custom-limit-input" type="number" min="1000" step="1000" placeholder="Custom tokens">
+                  <button id="btn-apply-limit" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+                  <button id="btn-reset-limit" type="button" class="ghost-btn small-btn" data-i18n="resetBtn">Mặc định</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-row settings-inline">
+                <label class="field-inline">
+                  <span data-i18n="warnLabel">Cảnh báo (%)</span>
+                  <input id="warn-pct-input" type="number" min="10" max="98" value="75">
+                </label>
+                <label class="field-inline">
+                  <span data-i18n="critLabel">Nguy hiểm (%)</span>
+                  <input id="crit-pct-input" type="number" min="15" max="99" value="90">
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-row">
+                <span class="settings-label" data-i18n="agentLangLabel">Ngôn ngữ trả lời của Agent (toàn cục):</span>
+                <div class="preset-group" id="agent-lang-presets">
+                  <button type="button" class="preset-btn" data-agent-lang="auto" data-i18n="agentLangAuto">Tự động</button>
+                  <button type="button" class="preset-btn" data-agent-lang="vi">Tiếng Việt</button>
+                  <button type="button" class="preset-btn" data-agent-lang="en">English</button>
+                  <button type="button" class="preset-btn" data-agent-lang="ja">日本語</button>
+                  <button type="button" class="preset-btn" data-agent-lang="ko">한국어</button>
+                  <button type="button" class="preset-btn" data-agent-lang="zh">中文</button>
+                </div>
+                <span class="muted" style="font-size:10.5px;" data-i18n="agentLangHint">Tự áp dụng cho chat mới &amp; lượt kế tiếp qua Antigravity hook.</span>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-row">
+                <span class="settings-label" data-i18n="bgLabel">Hình nền tùy chỉnh (URL ảnh hoặc để trống)</span>
+                <div class="custom-limit-row">
+                  <input id="bg-image-input" type="url" placeholder="https://... hoặc để trống">
+                  <button id="btn-apply-bg" type="button" class="small-btn" data-i18n="applyBtn">Áp dụng</button>
+                  <button id="btn-clear-bg" type="button" class="ghost-btn small-btn" data-i18n="clearBtn">Xóa</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
   <script src="/app.js"></script>
 </body>

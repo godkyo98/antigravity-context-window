@@ -15,6 +15,12 @@
       applyBtn: 'Áp dụng',
       resetBtn: 'Mặc định',
       justResetBtn: 'Mới reset',
+      resetAtLabel: 'Đã reset lúc:',
+      daysAgoSuffix: 'ngày trước',
+      fromTimeBtn: 'Từ giờ đó',
+      settingsTitle: 'Cài đặt',
+      settingsTabQuota: 'Hạn mức',
+      settingsTabGeneral: 'Chat & Chung',
       warnLabel: 'Cảnh báo (%)',
       critLabel: 'Nguy hiểm (%)',
       bgLabel: 'Hình nền tùy chỉnh (URL ảnh hoặc để trống)',
@@ -57,7 +63,13 @@
       w7SyncLabel: 'Đồng bộ "Resets in" tuần (theo Usage):',
       r5Note: 'Gemini Models · tổng hợp từ log local trong chu kỳ 5h (Claude/GPT tách riêng).',
       w7Note: 'Gemini Models · tổng hợp từ log local trong chu kỳ 7 ngày (Claude/GPT tách riêng).',
-      separateNote: (tok, req) => `Claude / GPT (hạn mức riêng, không gộp vào Gemini): ${tok} · ${req} req`,
+      r5NoteCgpt: 'Claude / GPT · tổng hợp từ log local trong chu kỳ 5h (Gemini tách riêng).',
+      w7NoteCgpt: 'Claude / GPT · tổng hợp từ log local trong chu kỳ 7 ngày (Gemini tách riêng).',
+      poolGemini: 'Gemini',
+      poolCgpt: 'Claude / GPT',
+      poolSettingsHint: (pool, kindLabel) => `Đang chỉnh hạn mức: ${pool} (${kindLabel})`,
+      separateNote: (tok, req) => `Claude / GPT (${tok} · ${req} req) — bấm để xem →`,
+      separateNoteGemini: (tok, req) => `Gemini Models (${tok} · ${req} req) — bấm để xem →`,
       separateTag: 'C/GPT · riêng',
       r5InLabel: 'Input mới (5h)',
       r5OutLabel: 'Output (5h)',
@@ -111,6 +123,12 @@
       applyBtn: 'Apply',
       resetBtn: 'Default',
       justResetBtn: 'Just reset',
+      resetAtLabel: 'Reset at:',
+      daysAgoSuffix: 'd ago',
+      fromTimeBtn: 'Since then',
+      settingsTitle: 'Settings',
+      settingsTabQuota: 'Quota',
+      settingsTabGeneral: 'Chat & App',
       warnLabel: 'Warn (%)',
       critLabel: 'Critical (%)',
       bgLabel: 'Custom Wallpaper (image URL or empty)',
@@ -153,7 +171,13 @@
       w7SyncLabel: 'Sync weekly "Resets in" (from Usage):',
       r5Note: 'Gemini Models · aggregated from local logs in this 5h cycle (Claude/GPT excluded).',
       w7Note: 'Gemini Models · aggregated from local logs in this 7-day cycle (Claude/GPT excluded).',
-      separateNote: (tok, req) => `Claude / GPT (separate pool, excluded): ${tok} · ${req} req`,
+      r5NoteCgpt: 'Claude / GPT · aggregated from local logs in this 5h cycle (Gemini excluded).',
+      w7NoteCgpt: 'Claude / GPT · aggregated from local logs in this 7-day cycle (Gemini excluded).',
+      poolGemini: 'Gemini',
+      poolCgpt: 'Claude / GPT',
+      poolSettingsHint: (pool, kindLabel) => `Editing pool: ${pool} (${kindLabel})`,
+      separateNote: (tok, req) => `Claude / GPT (${tok} · ${req} req) — click to view →`,
+      separateNoteGemini: (tok, req) => `Gemini Models (${tok} · ${req} req) — click to view →`,
       separateTag: 'C/GPT · separate',
       r5InLabel: 'Fresh Input (5h)',
       r5OutLabel: 'Output (5h)',
@@ -215,6 +239,14 @@
         return '5h';
       }
     })(),
+    family: (() => {
+      try {
+        const f = sessionStorage.getItem('cw_view_family');
+        return f === 'claude_gpt' ? 'claude_gpt' : 'gemini';
+      } catch {
+        return 'gemini';
+      }
+    })(),
     r5Tab: 'convs',    // 'convs' | 'models'
     lang: 'vi',
     theme: (() => {
@@ -227,6 +259,7 @@
     })(),
     standaloneConv: params.get('conversationId') || '',
     settingsOpen: false,
+    settingsTab: 'quota',
   };
 
   const currentConv = () => {
@@ -404,8 +437,19 @@
       $('mini-bar-fresh').style.width = `${freshW.toFixed(2)}%`;
     }
 
-    if (data?.q5h) renderMiniQuotaSlot('5h', data.q5h, warnPct, critPct, state.lang);
-    if (data?.q7d) renderMiniQuotaSlot('7d', data.q7d, warnPct, critPct, state.lang);
+    const fam = data?.activeFamily === 'claude_gpt' ? 'claude_gpt' : 'gemini';
+    const slot5 = fam === 'claude_gpt' ? (data?.c5h || data?.q5h) : data?.q5h;
+    const slot7 = fam === 'claude_gpt' ? (data?.c7d || data?.q7d) : data?.q7d;
+    const l5 = $('mini-5h-label');
+    const l7 = $('mini-7d-label');
+    if (l5) l5.textContent = fam === 'claude_gpt' ? 'C·5h' : '5h';
+    if (l7) l7.textContent = fam === 'claude_gpt' ? 'C·7d' : '7d';
+    const i5 = $('mini-5h-item');
+    const i7 = $('mini-7d-item');
+    if (i5) i5.title = fam === 'claude_gpt' ? 'Claude / GPT 5h Quota' : 'Gemini 5h Quota';
+    if (i7) i7.title = fam === 'claude_gpt' ? 'Claude / GPT Weekly Quota' : 'Gemini Weekly Quota';
+    if (slot5) renderMiniQuotaSlot('5h', slot5, warnPct, critPct, state.lang);
+    if (slot7) renderMiniQuotaSlot('7d', slot7, warnPct, critPct, state.lang);
   }
 
   function fmtDur(ms) {
@@ -426,9 +470,7 @@
     $('conv-meta').classList.toggle('hidden', needsSetup);
     $('btn-settings').classList.toggle('hidden', needsSetup);
     if (needsSetup) {
-      state.settingsOpen = false;
-      $('settings-panel').classList.add('hidden');
-      $('btn-settings').setAttribute('aria-expanded', 'false');
+      setSettingsOpen(false);
       $('rolling-view').classList.add('hidden');
       return true;
     }
@@ -503,6 +545,8 @@
     const t = I18N[state.lang] || I18N.vi;
     if (!payload) return;
     const is7d = payload.kind === '7d';
+    const curFam = payload.family === 'claude_gpt' ? 'claude_gpt' : 'gemini';
+    const isCgpt = curFam === 'claude_gpt';
     const { totals, families, plan, reference, resetInMs, isSyncedCycle, awaitingFirstTurn, buckets, byModel, conversations, history, activeConversationId, activeChat, prefs } = payload;
     if (prefs?.lang && prefs.lang !== state.lang) {
       state.lang = prefs.lang;
@@ -514,6 +558,26 @@
     if (syncOnboarding(prefs)) return;
     $('rolling-view').classList.remove('hidden');
     renderCompactChatStrip(activeChat, prefs);
+    const poolGemTab = $('pool-tab-gemini');
+    const poolCgptTab = $('pool-tab-cgpt');
+    if (poolGemTab && poolCgptTab) {
+      poolGemTab.classList.toggle('active', !isCgpt);
+      poolCgptTab.classList.toggle('active', isCgpt);
+      poolGemTab.setAttribute('aria-selected', String(!isCgpt));
+      poolCgptTab.setAttribute('aria-selected', String(isCgpt));
+      const gTok = families?.gemini?.effectiveTokens || 0;
+      const cTok = families?.claude_gpt?.effectiveTokens || 0;
+      const gBadge = $('pool-badge-gemini');
+      const cBadge = $('pool-badge-cgpt');
+      if (gBadge) {
+        gBadge.textContent = fmtCompact(gTok);
+        gBadge.classList.toggle('hidden', gTok <= 0 && (families?.gemini?.requests || 0) <= 0);
+      }
+      if (cBadge) {
+        cBadge.textContent = fmtCompact(cTok);
+        cBadge.classList.toggle('hidden', cTok <= 0 && (families?.claude_gpt?.requests || 0) <= 0);
+      }
+    }
     if (plan) {
       const badge = $('plan-badge');
       badge.textContent = plan.label;
@@ -528,7 +592,9 @@
     $('r5-pct').textContent = `${Math.min(999, reference.pct).toFixed(1)}% · ~${estLeft.toFixed(0)}% ${t.leftEstSuffix}`;
     $('r5-target').textContent = fmtCompact(reference.targetTokens);
 
-    $('r5-note').textContent = is7d ? t.w7Note : t.r5Note;
+    $('r5-note').textContent = isCgpt
+      ? (is7d ? t.w7NoteCgpt : t.r5NoteCgpt)
+      : (is7d ? t.w7Note : t.r5Note);
     $('r5-in-label').textContent = is7d ? t.w7InLabel : t.r5InLabel;
     $('r5-out-label').textContent = is7d ? t.w7OutLabel : t.r5OutLabel;
     $('r5-cache-label').textContent = is7d ? t.w7CacheLabel : t.r5CacheLabel;
@@ -560,6 +626,12 @@
         $('r5-sync-h').placeholder = String(Math.floor(totalMins / 60));
         $('r5-sync-m').placeholder = String(totalMins % 60);
       }
+    } else if (is7d) {
+      $('w7-sync-d').placeholder = '0';
+      $('w7-sync-h').placeholder = '0';
+    } else {
+      $('r5-sync-h').placeholder = '0';
+      $('r5-sync-m').placeholder = '0';
     }
 
     $('warn-pct-input').value = warnPct;
@@ -587,14 +659,10 @@
     }
     if (is7d) {
       $('w7-custom-target-input').value = reference.targetTokens;
-      document.querySelectorAll('#w7-presets .preset-btn').forEach((btn) => {
-        btn.classList.toggle('active', Number(btn.dataset.target) === reference.targetTokens);
-      });
+      syncPresetButtonsForPool('w7-presets', '7d', isCgpt, reference.targetTokens);
     } else {
       $('r5-custom-target-input').value = reference.targetTokens;
-      document.querySelectorAll('#r5-presets .preset-btn').forEach((btn) => {
-        btn.classList.toggle('active', Number(btn.dataset.target) === reference.targetTokens);
-      });
+      syncPresetButtonsForPool('r5-presets', '5h', isCgpt, reference.targetTokens);
     }
 
     const barTotalPct = Math.min(100, Math.max(0, reference.pct));
@@ -609,12 +677,15 @@
     $('r5-bar-out').style.width = `${outW.toFixed(2)}%`;
 
     $('r5-in-val').textContent = fmtCompact(totals.uncachedInput);
-    $('r5-in-sub').textContent = families?.claude_gpt?.requests > 0
-      ? `Gemini · ${t.separateTag}: ${fmtCompact(families.claude_gpt.effectiveTokens)}`
-      : 'Gemini Uncached';
+    const otherFam = isCgpt ? families?.gemini : families?.claude_gpt;
+    const poolWord = isCgpt ? 'Claude/GPT' : 'Gemini';
+    $('r5-in-sub').textContent = `${poolWord} Uncached`;
     const sepNote = $('r5-separate-note');
-    if (families?.claude_gpt?.requests > 0) {
-      sepNote.textContent = t.separateNote(fmtCompact(families.claude_gpt.effectiveTokens), families.claude_gpt.requests);
+    if (otherFam?.requests > 0) {
+      sepNote.textContent = isCgpt
+        ? t.separateNoteGemini(fmtCompact(otherFam.effectiveTokens), otherFam.requests)
+        : t.separateNote(fmtCompact(otherFam.effectiveTokens), otherFam.requests);
+      sepNote.dataset.switchFamily = isCgpt ? 'gemini' : 'claude_gpt';
       sepNote.classList.remove('hidden');
     } else {
       sepNote.classList.add('hidden');
@@ -747,11 +818,15 @@
           const estLine = h.tokensPerPct && h.impliedLimit
             ? `<div class="muted" style="font-size:11px;">${esc(t.histEstPerPct(fmtCompact(h.tokensPerPct), fmtCompact(h.impliedLimit)))}</div>`
             : '';
+          const modelLine = Array.isArray(h.models) && h.models.length
+            ? `<div class="step-tools">${h.models.map((m) => `<span class="tool-chip">${esc(m.label)} ${m.sharePct}%</span>`).join('')}</div>`
+            : '';
           return `
             <div class="step-row">
               <div class="step-top">
                 <span class="step-left">
                   <span class="active-conv-pill">${esc(kindLabel)}</span>
+                  <span class="tool-chip">${h.family === 'claude_gpt' ? 'C/GPT' : 'Gemini'}</span>
                   <span class="step-num">${esc(planLabel)}</span>
                   <span class="tool-chip">${esc(reasonLabel)}</span>
                 </span>
@@ -763,6 +838,7 @@
               </div>
               <div class="step-time">${esc(fmtSpan(h.cutoffMs, h.endMs))} · ${h.calLeftPct !== null && h.calLeftPct !== undefined ? `Usage: ${h.calLeftPct}% left` : `Ref: ${fmtCompact(h.targetTokens)}`}</div>
               ${estLine}
+              ${modelLine}
               <div class="step-tools">
                 <span class="tool-chip">${h.requests} req</span>
                 <span class="tool-chip">in ${fmtCompact(h.uncachedInput)}</span>
@@ -776,11 +852,85 @@
     }
   }
 
+  const CGPT_PRESETS = {
+    '5h': [
+      [250_000, '250K'],
+      [500_000, '500K'],
+      [750_000, '750K'],
+      [1_000_000, '1M'],
+      [2_000_000, '2M'],
+    ],
+    '7d': [
+      [500_000, '500K'],
+      [1_000_000, '1M'],
+      [1_750_000, '1.75M'],
+      [3_500_000, '3.5M'],
+      [8_750_000, '8.75M'],
+    ],
+  };
+
+  function syncPresetButtonsForPool(containerId, kind, isCgpt, activeTarget) {
+    const btns = document.querySelectorAll(`#${containerId} .preset-btn`);
+    const list = CGPT_PRESETS[kind] || [];
+    btns.forEach((btn, idx) => {
+      if (!btn.dataset.geminiTarget) {
+        btn.dataset.geminiTarget = btn.dataset.target;
+        btn.dataset.geminiLabel = btn.textContent;
+      }
+      if (isCgpt && list[idx]) {
+        btn.dataset.target = String(list[idx][0]);
+        btn.textContent = list[idx][1];
+      } else {
+        btn.dataset.target = btn.dataset.geminiTarget;
+        btn.textContent = btn.dataset.geminiLabel;
+      }
+      btn.classList.toggle('active', Number(btn.dataset.target) === activeTarget);
+    });
+  }
+
+  function poolFieldKeys(kind = state.viewScope) {
+    const is7d = kind === '7d';
+    const isCgpt = state.family === 'claude_gpt';
+    return {
+      is7d,
+      isCgpt,
+      resetKey: isCgpt ? (is7d ? 'cgptWeeklyResetAtMs' : 'cgptCycleResetAtMs') : (is7d ? 'weeklyResetAtMs' : 'cycleResetAtMs'),
+      targetKey: isCgpt ? (is7d ? 'cgptWeeklyTarget' : 'cgpt5hTarget') : (is7d ? 'weeklyTarget' : 'rolling5hTarget'),
+      calKey: isCgpt ? (is7d ? 'cgptCal7d' : 'cgptCal5h') : (is7d ? 'cal7d' : 'cal5h'),
+    };
+  }
+
+  function switchSettingsTab(tab) {
+    state.settingsTab = tab === 'general' ? 'general' : 'quota';
+    const isQuota = state.settingsTab === 'quota';
+    $('settings-tab-quota')?.classList.toggle('active', isQuota);
+    $('settings-tab-general')?.classList.toggle('active', !isQuota);
+    $('settings-tab-quota')?.setAttribute('aria-selected', String(isQuota));
+    $('settings-tab-general')?.setAttribute('aria-selected', String(!isQuota));
+    $('settings-pane-quota')?.classList.toggle('hidden', !isQuota);
+    $('settings-pane-general')?.classList.toggle('hidden', isQuota);
+  }
+
+  function setSettingsOpen(open) {
+    state.settingsOpen = Boolean(open);
+    if (state.settingsOpen) syncSettingsScope();
+    $('settings-panel')?.classList.toggle('hidden', !state.settingsOpen);
+    $('btn-settings')?.classList.toggle('active', state.settingsOpen);
+    $('btn-settings')?.setAttribute('aria-expanded', String(state.settingsOpen));
+  }
+
   function syncSettingsScope() {
-    $('settings-plan').classList.remove('hidden');
-    $('settings-chat').classList.remove('hidden');
+    const t = I18N[state.lang] || I18N.vi;
     $('settings-5h').classList.toggle('hidden', state.viewScope !== '5h');
     $('settings-7d').classList.toggle('hidden', state.viewScope !== '7d');
+    const banner = $('settings-pool-banner');
+    if (banner) {
+      const isCgpt = state.family === 'claude_gpt';
+      const kindLabel = state.viewScope === '7d' ? (state.lang === 'vi' ? 'Tuần' : '7d') : '5h';
+      banner.textContent = t.poolSettingsHint(isCgpt ? t.poolCgpt : t.poolGemini, kindLabel);
+      banner.classList.toggle('cgpt', isCgpt);
+    }
+    switchSettingsTab(state.settingsTab);
   }
 
   function switchViewScope(scope) {
@@ -791,7 +941,19 @@
     $('view-tab-5h').setAttribute('aria-selected', String(state.viewScope === '5h'));
     $('view-tab-7d').setAttribute('aria-selected', String(state.viewScope === '7d'));
     syncSettingsScope();
-    pollWindow(state.viewScope);
+    pollWindow(state.viewScope, state.family);
+  }
+
+  function switchPoolFamily(fam) {
+    state.family = fam === 'claude_gpt' ? 'claude_gpt' : 'gemini';
+    try { sessionStorage.setItem('cw_view_family', state.family); } catch {}
+    const isCgpt = state.family === 'claude_gpt';
+    $('pool-tab-gemini')?.classList.toggle('active', !isCgpt);
+    $('pool-tab-cgpt')?.classList.toggle('active', isCgpt);
+    $('pool-tab-gemini')?.setAttribute('aria-selected', String(!isCgpt));
+    $('pool-tab-cgpt')?.setAttribute('aria-selected', String(isCgpt));
+    syncSettingsScope();
+    pollWindow(state.viewScope, state.family);
   }
 
   function checkHotReload(res) {
@@ -824,15 +986,15 @@
     return false;
   }
 
-  async function pollWindow(kind = state.viewScope) {
+  async function pollWindow(kind = state.viewScope, family = state.family) {
     if (IS_MINI || (kind !== '5h' && kind !== '7d')) return;
     try {
       const conv = currentConv();
-      const qs = new URLSearchParams({ kind });
+      const qs = new URLSearchParams({ kind, family });
       if (conv) qs.set('conversationId', conv);
       const res = await apiGet(`/api/window?${qs.toString()}`);
       if (checkHotReload(res)) return;
-      if (state.viewScope !== kind) return;
+      if (state.viewScope !== kind || state.family !== family) return;
       state.rollingData = res;
       renderWindowView(res);
     } catch {
@@ -879,13 +1041,14 @@
     if (!Number.isFinite(val) || val < 0 || val >= 100) return;
     const btn = $(btnId);
     const old = btn.textContent;
+    const family = state.family;
     try {
-      const q = encodeURIComponent(JSON.stringify({ kind, leftPct: val }));
+      const q = encodeURIComponent(JSON.stringify({ kind, family, leftPct: val }));
       const res = await apiGet(`/api/prefs?calibrate=${q}`);
       if (res?.ok) {
-        btn.textContent = res.method === 'delta' ? 'Δ OK!' : 'OK!';
+        btn.textContent = res.method === 'delta' ? 'Δ OK!' : res.method === 'single' ? '≈ OK!' : 'OK!';
         setTimeout(() => { btn.textContent = old; }, 1600);
-        await pollWindow(kind);
+        await pollWindow(kind, family);
       }
     } catch {
       // Ignore
@@ -895,6 +1058,12 @@
   // UI Events
   $('view-tab-5h').addEventListener('click', () => switchViewScope('5h'));
   $('view-tab-7d').addEventListener('click', () => switchViewScope('7d'));
+  $('pool-tab-gemini')?.addEventListener('click', () => switchPoolFamily('gemini'));
+  $('pool-tab-cgpt')?.addEventListener('click', () => switchPoolFamily('claude_gpt'));
+  $('r5-separate-note')?.addEventListener('click', () => {
+    const next = $('r5-separate-note').dataset.switchFamily;
+    if (next) switchPoolFamily(next);
+  });
 
   $('onboarding-plans').addEventListener('click', async (e) => {
     const card = e.target.closest('.plan-choice-card');
@@ -926,25 +1095,53 @@
     savePrefsPatch({ agentLang }).then(() => pollWindow(state.viewScope));
   });
 
+  function applyResetAtTime(kind, timeStr, daysAgo = 0) {
+    const m = String(timeStr || '').match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return;
+    const hh = Number(m[1]);
+    const mm = Number(m[2]);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return;
+    const now = Date.now();
+    const d = new Date(now);
+    d.setHours(hh, mm, 0, 0);
+    if (daysAgo > 0) d.setDate(d.getDate() - daysAgo);
+    let resetStartMs = d.getTime();
+    if (daysAgo === 0 && resetStartMs > now) {
+      resetStartMs -= 24 * 3600_000;
+    }
+    const windowMs = kind === '7d' ? 7 * 24 * 3600_000 : 5 * 3600_000;
+    const nextResetMs = resetStartMs + windowMs;
+    if (nextResetMs <= now) return;
+    const { resetKey, calKey } = poolFieldKeys(kind);
+    savePrefsPatch({ [resetKey]: nextResetMs, [calKey]: null }).then(() => pollWindow(kind, state.family));
+  }
+
+  $('r5-reset-at-btn').addEventListener('click', () => {
+    applyResetAtTime('5h', $('r5-reset-at').value, 0);
+  });
+
   $('r5-sync-btn').addEventListener('click', () => {
     const h = Math.max(0, Math.min(5, Number($('r5-sync-h').value) || 0));
     const m = Math.max(0, Math.min(59, Number($('r5-sync-m').value) || 0));
     const totalMs = (h * 60 + m) * 60_000;
     if (totalMs <= 0 || totalMs > 5 * 3600_000) return;
-    savePrefsPatch({ cycleResetAtMs: Date.now() + totalMs }).then(() => pollWindow('5h'));
+    const { resetKey } = poolFieldKeys('5h');
+    savePrefsPatch({ [resetKey]: Date.now() + totalMs }).then(() => pollWindow('5h', state.family));
   });
 
   $('r5-just-reset').addEventListener('click', () => {
     $('r5-sync-h').value = '';
     $('r5-sync-m').value = '';
     $('r5-cal-left').value = '';
-    savePrefsPatch({ cycleResetAtMs: Date.now() + 5 * 3600_000, cal5h: null }).then(() => pollWindow('5h'));
+    const { resetKey, calKey } = poolFieldKeys('5h');
+    savePrefsPatch({ [resetKey]: Date.now() + 5 * 3600_000, [calKey]: null }).then(() => pollWindow('5h', state.family));
   });
 
   $('r5-sync-clear').addEventListener('click', () => {
     $('r5-sync-h').value = '';
     $('r5-sync-m').value = '';
-    savePrefsPatch({ cycleResetAtMs: 0 }).then(() => pollWindow('5h'));
+    const { resetKey } = poolFieldKeys('5h');
+    savePrefsPatch({ [resetKey]: 0 }).then(() => pollWindow('5h', state.family));
   });
 
   $('r5-presets').addEventListener('click', (e) => {
@@ -952,19 +1149,27 @@
     if (!btn) return;
     const target = Number(btn.dataset.target);
     if (!target) return;
-    savePrefsPatch({ rolling5hTarget: target }).then(() => pollWindow('5h'));
+    const { targetKey } = poolFieldKeys('5h');
+    savePrefsPatch({ [targetKey]: target }).then(() => pollWindow('5h', state.family));
   });
 
   $('r5-apply-target').addEventListener('click', () => {
     const target = Number($('r5-custom-target-input').value);
     if (!Number.isFinite(target) || target < 10_000) return;
-    savePrefsPatch({ rolling5hTarget: Math.round(target) }).then(() => pollWindow('5h'));
+    const { targetKey } = poolFieldKeys('5h');
+    savePrefsPatch({ [targetKey]: Math.round(target) }).then(() => pollWindow('5h', state.family));
   });
 
   $('r5-cal-btn').addEventListener('click', () => calibrateWindow('5h', 'r5-cal-left', 'r5-cal-btn'));
   $('r5-cal-clear').addEventListener('click', () => {
     $('r5-cal-left').value = '';
-    savePrefsPatch({ cal5h: null }).then(() => pollWindow('5h'));
+    const { calKey } = poolFieldKeys('5h');
+    savePrefsPatch({ [calKey]: null }).then(() => pollWindow('5h', state.family));
+  });
+
+  $('w7-reset-at-btn').addEventListener('click', () => {
+    const days = Math.max(0, Math.min(6, Number($('w7-reset-at-days').value) || 0));
+    applyResetAtTime('7d', $('w7-reset-at').value, days);
   });
 
   $('w7-sync-btn').addEventListener('click', () => {
@@ -972,20 +1177,23 @@
     const h = Math.max(0, Math.min(23, Number($('w7-sync-h').value) || 0));
     const totalMs = (d * 24 + h) * 3600_000;
     if (totalMs <= 0 || totalMs > 7 * 24 * 3600_000) return;
-    savePrefsPatch({ weeklyResetAtMs: Date.now() + totalMs }).then(() => pollWindow('7d'));
+    const { resetKey } = poolFieldKeys('7d');
+    savePrefsPatch({ [resetKey]: Date.now() + totalMs }).then(() => pollWindow('7d', state.family));
   });
 
   $('w7-just-reset').addEventListener('click', () => {
     $('w7-sync-d').value = '';
     $('w7-sync-h').value = '';
     $('w7-cal-left').value = '';
-    savePrefsPatch({ weeklyResetAtMs: Date.now() + 7 * 24 * 3600_000, cal7d: null }).then(() => pollWindow('7d'));
+    const { resetKey, calKey } = poolFieldKeys('7d');
+    savePrefsPatch({ [resetKey]: Date.now() + 7 * 24 * 3600_000, [calKey]: null }).then(() => pollWindow('7d', state.family));
   });
 
   $('w7-sync-clear').addEventListener('click', () => {
     $('w7-sync-d').value = '';
     $('w7-sync-h').value = '';
-    savePrefsPatch({ weeklyResetAtMs: 0 }).then(() => pollWindow('7d'));
+    const { resetKey } = poolFieldKeys('7d');
+    savePrefsPatch({ [resetKey]: 0 }).then(() => pollWindow('7d', state.family));
   });
 
   $('w7-presets').addEventListener('click', (e) => {
@@ -993,19 +1201,22 @@
     if (!btn) return;
     const target = Number(btn.dataset.target);
     if (!target) return;
-    savePrefsPatch({ weeklyTarget: target }).then(() => pollWindow('7d'));
+    const { targetKey } = poolFieldKeys('7d');
+    savePrefsPatch({ [targetKey]: target }).then(() => pollWindow('7d', state.family));
   });
 
   $('w7-apply-target').addEventListener('click', () => {
     const target = Number($('w7-custom-target-input').value);
     if (!Number.isFinite(target) || target < 10_000) return;
-    savePrefsPatch({ weeklyTarget: Math.round(target) }).then(() => pollWindow('7d'));
+    const { targetKey } = poolFieldKeys('7d');
+    savePrefsPatch({ [targetKey]: Math.round(target) }).then(() => pollWindow('7d', state.family));
   });
 
   $('w7-cal-btn').addEventListener('click', () => calibrateWindow('7d', 'w7-cal-left', 'w7-cal-btn'));
   $('w7-cal-clear').addEventListener('click', () => {
     $('w7-cal-left').value = '';
-    savePrefsPatch({ cal7d: null }).then(() => pollWindow('7d'));
+    const { calKey } = poolFieldKeys('7d');
+    savePrefsPatch({ [calKey]: null }).then(() => pollWindow('7d', state.family));
   });
 
   function switchBreakdownTab(tab) {
@@ -1028,10 +1239,10 @@
     const btn = $('btn-save-history');
     const old = btn.textContent;
     try {
-      await apiGet(`/api/history?action=snapshot&kind=${encodeURIComponent(state.viewScope)}`);
+      await apiGet(`/api/history?action=snapshot&kind=${encodeURIComponent(state.viewScope)}&family=${encodeURIComponent(state.family)}`);
       btn.textContent = 'OK!';
       setTimeout(() => { btn.textContent = old; }, 1200);
-      await pollWindow(state.viewScope);
+      await pollWindow(state.viewScope, state.family);
     } catch {
       // Ignore
     }
@@ -1099,10 +1310,20 @@
   });
 
   $('btn-settings').addEventListener('click', () => {
-    syncSettingsScope();
-    state.settingsOpen = !state.settingsOpen;
-    $('settings-panel').classList.toggle('hidden', !state.settingsOpen);
-    $('btn-settings').setAttribute('aria-expanded', String(state.settingsOpen));
+    setSettingsOpen(!state.settingsOpen);
+  });
+
+  $('btn-settings-close')?.addEventListener('click', () => setSettingsOpen(false));
+
+  $('settings-panel')?.addEventListener('click', (e) => {
+    if (e.target === $('settings-panel')) setSettingsOpen(false);
+  });
+
+  $('settings-tab-quota')?.addEventListener('click', () => switchSettingsTab('quota'));
+  $('settings-tab-general')?.addEventListener('click', () => switchSettingsTab('general'));
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.settingsOpen) setSettingsOpen(false);
   });
 
   $('limit-presets').addEventListener('click', (e) => {

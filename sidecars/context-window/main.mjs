@@ -122,10 +122,10 @@ function saveHistory(list) {
 }
 
 const PLAN_PRESETS = {
-  free: { label: 'Free', target5h: 1_750_000, target7d: 8_750_000 },
-  plus: { label: 'Google AI Plus', target5h: 3_500_000, target7d: 17_500_000 },
-  pro: { label: 'Google AI Pro', target5h: 7_000_000, target7d: 35_000_000 },
-  ultra: { label: 'Google AI Ultra', target5h: 35_000_000, target7d: 175_000_000 },
+  free: { label: 'Free', target5h: 1_750_000, target7d: 8_750_000, cgpt5h: 250_000, cgpt7d: 500_000 },
+  plus: { label: 'Google AI Plus', target5h: 3_500_000, target7d: 17_500_000, cgpt5h: 500_000, cgpt7d: 1_000_000 },
+  pro: { label: 'Google AI Pro', target5h: 7_000_000, target7d: 35_000_000, cgpt5h: 750_000, cgpt7d: 1_750_000 },
+  ultra: { label: 'Google AI Ultra', target5h: 35_000_000, target7d: 175_000_000, cgpt5h: 3_500_000, cgpt7d: 8_750_000 },
 };
 
 const DEFAULT_PREFS = {
@@ -142,6 +142,12 @@ const DEFAULT_PREFS = {
   weeklyResetAtMs: 0,
   cal5h: null,
   cal7d: null,
+  cgpt5hTarget: PLAN_PRESETS.pro.cgpt5h,
+  cgptCycleResetAtMs: 0,
+  cgptWeeklyTarget: PLAN_PRESETS.pro.cgpt7d,
+  cgptWeeklyResetAtMs: 0,
+  cgptCal5h: null,
+  cgptCal7d: null,
   bgImage: '',
   modelLimits: {},
 };
@@ -174,6 +180,8 @@ function loadPrefs() {
     const cycleReset = Number(parsed?.cycleResetAtMs);
     const wkTarget = Number(parsed?.weeklyTarget);
     const wkReset = Number(parsed?.weeklyResetAtMs);
+    const pickTarget = (v, fallback) => (Number.isFinite(Number(v)) && Number(v) >= 10_000 ? Math.round(Number(v)) : fallback);
+    const pickReset = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0);
     return {
       lang: parsed?.lang === 'en' ? 'en' : 'vi',
       agentLang: VALID_AGENT_LANGS.has(parsed?.agentLang) ? parsed.agentLang : 'auto',
@@ -182,12 +190,18 @@ function loadPrefs() {
       planConfigured: Boolean(parsed?.planConfigured),
       warnPct: clampPct(parsed?.warnPct, 75),
       critPct: clampPct(parsed?.critPct, 90),
-      rolling5hTarget: Number.isFinite(refTarget) && refTarget >= 10_000 ? Math.round(refTarget) : PLAN_PRESETS.pro.target5h,
-      cycleResetAtMs: Number.isFinite(cycleReset) && cycleReset > 0 ? Math.round(cycleReset) : 0,
-      weeklyTarget: Number.isFinite(wkTarget) && wkTarget >= 10_000 ? Math.round(wkTarget) : PLAN_PRESETS.pro.target7d,
-      weeklyResetAtMs: Number.isFinite(wkReset) && wkReset > 0 ? Math.round(wkReset) : 0,
+      rolling5hTarget: pickTarget(refTarget, PLAN_PRESETS.pro.target5h),
+      cycleResetAtMs: pickReset(cycleReset),
+      weeklyTarget: pickTarget(wkTarget, PLAN_PRESETS.pro.target7d),
+      weeklyResetAtMs: pickReset(wkReset),
       cal5h: sanitizeCal(parsed?.cal5h),
       cal7d: sanitizeCal(parsed?.cal7d),
+      cgpt5hTarget: pickTarget(parsed?.cgpt5hTarget, PLAN_PRESETS[plan]?.cgpt5h || PLAN_PRESETS.pro.cgpt5h),
+      cgptCycleResetAtMs: pickReset(parsed?.cgptCycleResetAtMs),
+      cgptWeeklyTarget: pickTarget(parsed?.cgptWeeklyTarget, PLAN_PRESETS[plan]?.cgpt7d || PLAN_PRESETS.pro.cgpt7d),
+      cgptWeeklyResetAtMs: pickReset(parsed?.cgptWeeklyResetAtMs),
+      cgptCal5h: sanitizeCal(parsed?.cgptCal5h),
+      cgptCal7d: sanitizeCal(parsed?.cgptCal7d),
       bgImage: typeof parsed?.bgImage === 'string' ? parsed.bgImage.slice(0, 500) : '',
       modelLimits:
         parsed?.modelLimits && typeof parsed.modelLimits === 'object'
@@ -203,10 +217,21 @@ function savePrefs(patch) {
   const cur = loadPrefs();
   const nextPlan = VALID_PLANS.has(patch?.plan) ? patch.plan : cur.plan;
   const preset = patch?.plan && PLAN_PRESETS[patch.plan] ? PLAN_PRESETS[patch.plan] : null;
-  const patchRef = Number(patch?.rolling5hTarget);
-  const patchCycle = Number(patch?.cycleResetAtMs);
-  const patchWkTarget = Number(patch?.weeklyTarget);
-  const patchWkReset = Number(patch?.weeklyResetAtMs);
+  const resolveTarget = (tKey, pKey) => {
+    const val = Number(patch?.[tKey]);
+    if (patch?.[tKey] !== undefined && Number.isFinite(val) && val >= 10_000) return Math.round(val);
+    return preset?.[pKey] ?? cur[tKey];
+  };
+  const resolveReset = (rKey) => {
+    const val = Number(patch?.[rKey]);
+    if (patch?.[rKey] !== undefined && Number.isFinite(val) && val >= 0) return Math.round(val);
+    return cur[rKey];
+  };
+  const resolveCal = (cKey, rKey, pKey) => {
+    if (patch?.[cKey] !== undefined) return sanitizeCal(patch[cKey]);
+    const resetShifted = patch?.[rKey] !== undefined && Math.abs((Number(patch[rKey]) || 0) - cur[rKey]) > 120_000;
+    return (preset?.[pKey] || resetShifted) ? null : cur[cKey];
+  };
   const next = {
     lang: patch?.lang === 'en' ? 'en' : patch?.lang === 'vi' ? 'vi' : cur.lang,
     agentLang: VALID_AGENT_LANGS.has(patch?.agentLang) ? patch.agentLang : cur.agentLang,
@@ -220,34 +245,18 @@ function savePrefs(patch) {
           : cur.planConfigured,
     warnPct: patch?.warnPct !== undefined ? clampPct(patch.warnPct, cur.warnPct) : cur.warnPct,
     critPct: patch?.critPct !== undefined ? clampPct(patch.critPct, cur.critPct) : cur.critPct,
-    rolling5hTarget:
-      patch?.rolling5hTarget !== undefined && Number.isFinite(patchRef) && patchRef >= 10_000
-        ? Math.round(patchRef)
-        : (preset?.target5h ?? cur.rolling5hTarget),
-    cycleResetAtMs:
-      patch?.cycleResetAtMs !== undefined && Number.isFinite(patchCycle) && patchCycle >= 0
-        ? Math.round(patchCycle)
-        : cur.cycleResetAtMs,
-    weeklyTarget:
-      patch?.weeklyTarget !== undefined && Number.isFinite(patchWkTarget) && patchWkTarget >= 10_000
-        ? Math.round(patchWkTarget)
-        : (preset?.target7d ?? cur.weeklyTarget),
-    weeklyResetAtMs:
-      patch?.weeklyResetAtMs !== undefined && Number.isFinite(patchWkReset) && patchWkReset >= 0
-        ? Math.round(patchWkReset)
-        : cur.weeklyResetAtMs,
-    cal5h:
-      patch?.cal5h !== undefined
-        ? sanitizeCal(patch.cal5h)
-        : (preset?.target5h || (patch?.cycleResetAtMs !== undefined && Math.abs((Number(patch.cycleResetAtMs) || 0) - cur.cycleResetAtMs) > 120_000))
-          ? null
-          : cur.cal5h,
-    cal7d:
-      patch?.cal7d !== undefined
-        ? sanitizeCal(patch.cal7d)
-        : (preset?.target7d || (patch?.weeklyResetAtMs !== undefined && Math.abs((Number(patch.weeklyResetAtMs) || 0) - cur.weeklyResetAtMs) > 120_000))
-          ? null
-          : cur.cal7d,
+    rolling5hTarget: resolveTarget('rolling5hTarget', 'target5h'),
+    cycleResetAtMs: resolveReset('cycleResetAtMs'),
+    weeklyTarget: resolveTarget('weeklyTarget', 'target7d'),
+    weeklyResetAtMs: resolveReset('weeklyResetAtMs'),
+    cal5h: resolveCal('cal5h', 'cycleResetAtMs', 'target5h'),
+    cal7d: resolveCal('cal7d', 'weeklyResetAtMs', 'target7d'),
+    cgpt5hTarget: resolveTarget('cgpt5hTarget', 'cgpt5h'),
+    cgptCycleResetAtMs: resolveReset('cgptCycleResetAtMs'),
+    cgptWeeklyTarget: resolveTarget('cgptWeeklyTarget', 'cgpt7d'),
+    cgptWeeklyResetAtMs: resolveReset('cgptWeeklyResetAtMs'),
+    cgptCal5h: resolveCal('cgptCal5h', 'cgptCycleResetAtMs', 'cgpt5h'),
+    cgptCal7d: resolveCal('cgptCal7d', 'cgptWeeklyResetAtMs', 'cgpt7d'),
     bgImage:
       typeof patch?.bgImage === 'string'
         ? patch.bgImage.trim().slice(0, 500)
@@ -693,6 +702,35 @@ const WINDOW_SPECS = {
 };
 const windowCache = new Map();
 
+function normFamily(family) {
+  return family === 'claude_gpt' ? 'claude_gpt' : 'gemini';
+}
+
+function poolSpec(kind, family = 'gemini') {
+  const normKind = kind === '7d' ? '7d' : '5h';
+  const fam = normFamily(family);
+  const base = WINDOW_SPECS[normKind];
+  if (fam === 'claude_gpt') {
+    return {
+      ...base,
+      kind: normKind,
+      family: 'claude_gpt',
+      resetKey: normKind === '7d' ? 'cgptWeeklyResetAtMs' : 'cgptCycleResetAtMs',
+      targetKey: normKind === '7d' ? 'cgptWeeklyTarget' : 'cgpt5hTarget',
+      calKey: normKind === '7d' ? 'cgptCal7d' : 'cgptCal5h',
+      presetKey: normKind === '7d' ? 'cgpt7d' : 'cgpt5h',
+      defaultTarget: normKind === '7d' ? PLAN_PRESETS.pro.cgpt7d : PLAN_PRESETS.pro.cgpt5h,
+    };
+  }
+  return {
+    ...base,
+    kind: normKind,
+    family: 'gemini',
+    calKey: normKind === '7d' ? 'cal7d' : 'cal5h',
+    presetKey: normKind === '7d' ? 'target7d' : 'target5h',
+  };
+}
+
 function modelFamilyOf(model) {
   const m = String(model || '').toLowerCase();
   if (
@@ -737,12 +775,14 @@ function collectStepTimestampsSince(sinceMs, now, family = 'gemini') {
   return times;
 }
 
-function summarizeGeminiWindowRange(cutoffMs, windowEndMs, now) {
+function summarizeWindowRange(cutoffMs, windowEndMs, now, family = 'gemini') {
+  const targetFam = normFamily(family);
   let requests = 0;
   let uncachedInput = 0;
   let cacheRead = 0;
   let output = 0;
   const convIds = new Set();
+  const modelMap = new Map();
   const maxMs = Math.min(windowEndMs, now + 60_000);
   const seenConv = new Set();
 
@@ -758,7 +798,7 @@ function summarizeGeminiWindowRange(cutoffMs, windowEndMs, now) {
       if (!parsed?.steps?.length) continue;
 
       for (const s of parsed.steps) {
-        if (modelFamilyOf(s.model) !== 'gemini') continue;
+        if (modelFamilyOf(s.model) !== targetFam) continue;
         const ms = Date.parse(s.createdAt);
         if (!Number.isFinite(ms) || ms < cutoffMs || ms > maxMs) continue;
         requests += 1;
@@ -766,6 +806,15 @@ function summarizeGeminiWindowRange(cutoffMs, windowEndMs, now) {
         cacheRead += s.cacheReadTokens;
         output += s.outputTokens;
         convIds.add(id);
+
+        const mKey = s.model || 'unknown';
+        let mAcc = modelMap.get(mKey);
+        if (!mAcc) {
+          mAcc = { id: mKey, label: formatModelLabel(mKey), requests: 0, effectiveTokens: 0 };
+          modelMap.set(mKey, mAcc);
+        }
+        mAcc.requests += 1;
+        mAcc.effectiveTokens += s.inputTokens + s.outputTokens;
       }
     }
   }
@@ -773,6 +822,14 @@ function summarizeGeminiWindowRange(cutoffMs, windowEndMs, now) {
   const effectiveTokens = uncachedInput + output;
   const allPromptTokens = uncachedInput + cacheRead;
   const cacheHitPct = allPromptTokens > 0 ? Math.round((cacheRead / allPromptTokens) * 1000) / 10 : 0;
+  const models = [...modelMap.values()]
+    .sort((a, b) => b.effectiveTokens - a.effectiveTokens)
+    .slice(0, 3)
+    .map((m) => ({
+      ...m,
+      sharePct: effectiveTokens > 0 ? Math.round((m.effectiveTokens / effectiveTokens) * 100) : 0,
+    }));
+
   return {
     conversations: convIds.size,
     requests,
@@ -781,13 +838,16 @@ function summarizeGeminiWindowRange(cutoffMs, windowEndMs, now) {
     output,
     effectiveTokens,
     cacheHitPct,
+    topModel: models[0]?.label || '',
+    models,
   };
 }
 
-function recordCycleHistory(kind, cutoffMs, endMs, prefs, reason = 'auto_reset', now = Date.now()) {
-  const normKind = kind === '7d' ? '7d' : '5h';
-  const spec = WINDOW_SPECS[normKind];
-  const g = summarizeGeminiWindowRange(cutoffMs, endMs, now);
+function recordCycleHistory(kind, cutoffMs, endMs, prefs, reason = 'auto_reset', now = Date.now(), family = 'gemini') {
+  const spec = poolSpec(kind, family);
+  const normKind = spec.kind;
+  const normFam = spec.family;
+  const g = summarizeWindowRange(cutoffMs, endMs, now, normFam);
   if (g.requests === 0 && reason !== 'manual_snapshot') {
     return null;
   }
@@ -795,12 +855,12 @@ function recordCycleHistory(kind, cutoffMs, endMs, prefs, reason = 'auto_reset',
   const existing = loadHistory();
   if (
     reason !== 'manual_snapshot' &&
-    existing.some((h) => h.kind === normKind && h.reason !== 'manual_snapshot' && Math.abs((h.endMs || 0) - endMs) < 60_000)
+    existing.some((h) => h.kind === normKind && (h.family || 'gemini') === normFam && h.reason !== 'manual_snapshot' && Math.abs((h.endMs || 0) - endMs) < 60_000)
   ) {
     return null;
   }
 
-  const calKey = normKind === '7d' ? 'cal7d' : 'cal5h';
+  const calKey = spec.calKey;
   const targetKey = spec.targetKey;
   const targetTokens = Number(prefs?.[targetKey]) || spec.defaultTarget;
   const cal = prefs?.[calKey];
@@ -817,8 +877,9 @@ function recordCycleHistory(kind, cutoffMs, endMs, prefs, reason = 'auto_reset',
   const impliedLimit = calValid && usedPct >= 2 ? Math.round(g.effectiveTokens / (usedPct / 100)) : null;
 
   const entry = {
-    id: `${normKind}-${Math.round(now)}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `${normKind}-${normFam}-${Math.round(now)}-${Math.random().toString(36).slice(2, 6)}`,
     kind: normKind,
+    family: normFam,
     plan: prefs?.plan || 'pro',
     reason,
     savedAt: now,
@@ -837,6 +898,8 @@ function recordCycleHistory(kind, cutoffMs, endMs, prefs, reason = 'auto_reset',
     calTokens: calValid ? cal.tokens : null,
     tokensPerPct,
     impliedLimit,
+    topModel: g.topModel,
+    models: g.models,
   };
 
   saveHistory([entry, ...existing]);
@@ -866,10 +929,10 @@ function resolveWindowBounds(kind, spec, prefs, now) {
 
   // Previous cycle expired (now >= storedResetAt).
   // Archive the completed cycle into quota-history.json before rolling.
-  recordCycleHistory(kind, storedResetAt - spec.windowMs, storedResetAt, prefs, 'auto_reset', now);
+  recordCycleHistory(kind, storedResetAt - spec.windowMs, storedResetAt, prefs, 'auto_reset', now, spec.family);
 
   // Antigravity starts the next fixed cycle on the FIRST request after reset.
-  const times = collectStepTimestampsSince(storedResetAt, now);
+  const times = collectStepTimestampsSince(storedResetAt, now, spec.family);
   let cursor = storedResetAt;
   let newEnd = 0;
   let awaiting = true;
@@ -884,7 +947,7 @@ function resolveWindowBounds(kind, spec, prefs, now) {
     cursor = t + spec.windowMs;
   }
 
-  const calKey = kind === '7d' ? 'cal7d' : 'cal5h';
+  const calKey = spec.calKey;
   const nextResetVal = awaiting ? cursor : newEnd;
   let updatedPrefs = prefs;
   if (nextResetVal !== storedResetAt || prefs[calKey]) {
@@ -900,13 +963,15 @@ function resolveWindowBounds(kind, spec, prefs, now) {
   };
 }
 
-function buildWindowPayload(kind, activeConv) {
-  const spec = WINDOW_SPECS[kind] || WINDOW_SPECS['5h'];
-  const normKind = kind === '7d' ? '7d' : '5h';
+function buildWindowPayload(kind, activeConv, family = 'gemini') {
+  const spec = poolSpec(kind, family);
+  const normKind = spec.kind;
+  const normFam = spec.family;
+  const cacheKey = `${normKind}:${normFam}`;
   const now = Date.now();
   let prefs = loadPrefs();
   const brainSig = computeBrainSignature();
-  const cached = windowCache.get(normKind);
+  const cached = windowCache.get(cacheKey);
   if (
     cached &&
     cached.brainSig === brainSig &&
@@ -987,15 +1052,17 @@ function buildWindowPayload(kind, activeConv) {
         fam.output += s.outputTokens;
         if (famKey === 'gemini') {
           geminiConvIds.add(id);
-          if (ms < oldestStepMs) oldestStepMs = ms;
-          if (ms > newestStepMs) newestStepMs = ms;
-          const bIdx = Math.min(spec.bucketCount - 1, Math.max(0, Math.floor((ms - cutoff) / bucketMs)));
-          buckets[bIdx].requests += 1;
-          buckets[bIdx].effectiveTokens += s.inputTokens + s.outputTokens;
-          buckets[bIdx].cacheRead += s.cacheReadTokens;
         } else {
           claudeConvIds.add(id);
         }
+        if (famKey !== normFam) continue;
+
+        if (ms < oldestStepMs) oldestStepMs = ms;
+        if (ms > newestStepMs) newestStepMs = ms;
+        const bIdx = Math.min(spec.bucketCount - 1, Math.max(0, Math.floor((ms - cutoff) / bucketMs)));
+        buckets[bIdx].requests += 1;
+        buckets[bIdx].effectiveTokens += s.inputTokens + s.outputTokens;
+        buckets[bIdx].cacheRead += s.cacheReadTokens;
 
         cReq += 1;
         cIn += s.inputTokens;
@@ -1030,7 +1097,7 @@ function buildWindowPayload(kind, activeConv) {
           id,
           preview: parsed.outline?.[0]?.prompt || parsed.lastUserPrompt || id.slice(0, 8),
           model: formatModelLabel(cLastModel),
-          family: modelFamilyOf(cLastModel),
+          family: normFam,
           requests: cReq,
           uncachedInput: cIn,
           cacheRead: cCache,
@@ -1051,8 +1118,8 @@ function buildWindowPayload(kind, activeConv) {
     .map((m) => ({ ...m, effectiveTokens: m.uncachedInput + m.output }))
     .sort((a, b) => b.effectiveTokens - a.effectiveTokens);
 
-  // Gemini Models quota pool is isolated from Claude/GPT models.
-  const g = families.gemini;
+  // Active pool (Gemini Models OR Claude/GPT) isolated from the other pool.
+  const g = families[normFam];
   const effectiveTokens = g.uncachedInput + g.output;
   const allPromptTokens = g.uncachedInput + g.cacheRead;
   const cacheHitPct = allPromptTokens > 0 ? Math.round((g.cacheRead / allPromptTokens) * 1000) / 10 : 0;
@@ -1060,7 +1127,7 @@ function buildWindowPayload(kind, activeConv) {
     ? Math.max(0, windowEnd - now)
     : (Number.isFinite(oldestStepMs) ? Math.max(0, oldestStepMs + spec.windowMs - now) : 0);
   const refTarget = prefs[spec.targetKey] || spec.defaultTarget;
-  const calKey = normKind === '7d' ? 'cal7d' : 'cal5h';
+  const calKey = spec.calKey;
   const cal = prefs[calKey];
   const calValid = Boolean(
     cal &&
@@ -1074,6 +1141,7 @@ function buildWindowPayload(kind, activeConv) {
 
   const payload = {
     kind: normKind,
+    family: normFam,
     windowHours: normKind === '7d' ? 168 : 5,
     generatedAt: now,
     cutoffMs: cutoff,
@@ -1117,7 +1185,7 @@ function buildWindowPayload(kind, activeConv) {
     prefs,
   };
 
-  windowCache.set(normKind, { at: now, prefsVer: prefsVersion, historyVer: historyVersion, brainSig, payload });
+  windowCache.set(cacheKey, { at: now, prefsVer: prefsVersion, historyVer: historyVersion, brainSig, payload });
   const activeChat = buildCompactChatSummary(activeConv, prefs);
   return { ...payload, activeConversationId: activeChat.conversationId || activeConv || null, activeChat };
 }
@@ -1126,30 +1194,33 @@ function buildRolling5hPayload(activeConv) {
   return buildWindowPayload('5h', activeConv);
 }
 
+function miniSlotFromWindow(w) {
+  return {
+    eff: w.totals?.effectiveTokens || 0,
+    target: w.reference?.targetTokens || 0,
+    pct: w.reference?.pct || 0,
+    resetInMs: w.resetInMs || 0,
+    isSyncedCycle: Boolean(w.isSyncedCycle),
+    awaitingFirstTurn: Boolean(w.awaitingFirstTurn),
+  };
+}
+
 function buildMiniPayload(requestedConv) {
-  const w5 = buildWindowPayload('5h', requestedConv);
-  const w7 = buildWindowPayload('7d', requestedConv);
+  const w5 = buildWindowPayload('5h', requestedConv, 'gemini');
+  const w7 = buildWindowPayload('7d', requestedConv, 'gemini');
+  const c5 = buildWindowPayload('5h', requestedConv, 'claude_gpt');
+  const c7 = buildWindowPayload('7d', requestedConv, 'claude_gpt');
+  const activeFamily = w5.activeChat?.model?.id ? modelFamilyOf(w5.activeChat.model.id) : 'gemini';
   return {
     uiStamp: w5.uiStamp,
     bootId: w5.bootId,
     prefs: w5.prefs,
     activeChat: w5.activeChat,
-    q5h: {
-      eff: w5.totals?.effectiveTokens || 0,
-      target: w5.reference?.targetTokens || 0,
-      pct: w5.reference?.pct || 0,
-      resetInMs: w5.resetInMs || 0,
-      isSyncedCycle: Boolean(w5.isSyncedCycle),
-      awaitingFirstTurn: Boolean(w5.awaitingFirstTurn),
-    },
-    q7d: {
-      eff: w7.totals?.effectiveTokens || 0,
-      target: w7.reference?.targetTokens || 0,
-      pct: w7.reference?.pct || 0,
-      resetInMs: w7.resetInMs || 0,
-      isSyncedCycle: Boolean(w7.isSyncedCycle),
-      awaitingFirstTurn: Boolean(w7.awaitingFirstTurn),
-    },
+    activeFamily,
+    q5h: miniSlotFromWindow(w5),
+    q7d: miniSlotFromWindow(w7),
+    c5h: miniSlotFromWindow(c5),
+    c7d: miniSlotFromWindow(c7),
   };
 }
 
@@ -1161,47 +1232,52 @@ function handlePrefsQuery(data) {
   if (data.calibrate) {
     try {
       const req = JSON.parse(data.calibrate);
-      const kind = req?.kind === '7d' ? '7d' : '5h';
+      const spec = poolSpec(req?.kind, req?.family);
       const leftPct = Number(req?.leftPct);
       if (!Number.isFinite(leftPct) || leftPct < 0 || leftPct >= 100) {
         return { ok: false, prefs: loadPrefs() };
       }
-      const snap = buildWindowPayload(kind, '');
+      const snap = buildWindowPayload(spec.kind, '', spec.family);
       const curTokens = snap.totals?.effectiveTokens || 0;
       const curPrefs = loadPrefs();
-      const calKey = kind === '7d' ? 'cal7d' : 'cal5h';
-      const targetKey = kind === '7d' ? 'weeklyTarget' : 'rolling5hTarget';
-      const prev = curPrefs[calKey];
+      const prev = curPrefs[spec.calKey];
 
-      const presetTarget = PLAN_PRESETS[curPrefs.plan]?.[kind === '7d' ? 'target7d' : 'target5h'] || 0;
       const deltaTokens = prev ? curTokens - prev.tokens : 0;
       const deltaPct = prev ? prev.leftPct - leftPct : 0;
       let estimatedTarget = null;
       let method = 'anchor';
+      const saneMin = Math.max(curTokens, 100_000);
+      const saneMax = 500_000_000;
       if (
         prev &&
-        deltaTokens >= 200_000 &&
-        deltaPct >= 10 &&
+        deltaTokens >= 100_000 &&
+        deltaPct >= 5 &&
         (!snap.isSyncedCycle || Math.abs((prev.resetAtMs || 0) - (snap.windowEndMs || 0)) < 120_000)
       ) {
         const candidate = Math.round(deltaTokens / (deltaPct / 100));
-        const saneMin = Math.max(curTokens, presetTarget ? Math.round(presetTarget * 0.35) : 500_000);
-        const saneMax = presetTarget ? Math.round(presetTarget * 3) : 500_000_000;
         if (candidate >= saneMin && candidate <= saneMax) {
           estimatedTarget = candidate;
           method = 'delta';
         }
       }
+      const usedPctNow = 100 - leftPct;
+      if (!estimatedTarget && curTokens >= 100_000 && usedPctNow >= 8) {
+        const candidate = Math.round(curTokens / (usedPctNow / 100));
+        if (candidate >= saneMin && candidate <= saneMax) {
+          estimatedTarget = candidate;
+          method = 'single';
+        }
+      }
 
       const patch = {
-        [calKey]: {
+        [spec.calKey]: {
           tokens: curTokens,
           leftPct,
           resetAtMs: snap.isSyncedCycle ? snap.windowEndMs : 0,
         },
       };
       if (estimatedTarget && estimatedTarget >= 10_000) {
-        patch[targetKey] = estimatedTarget;
+        patch[spec.targetKey] = estimatedTarget;
       }
       return { ok: true, method, estimatedTarget, prefs: savePrefs(patch) };
     } catch {
@@ -1213,21 +1289,18 @@ function handlePrefsQuery(data) {
       const patch = JSON.parse(data.set);
       const cur = loadPrefs();
       const now = Date.now();
-      if (
-        patch?.cycleResetAtMs !== undefined &&
-        cur.cycleResetAtMs > 0 &&
-        Math.abs((Number(patch.cycleResetAtMs) || 0) - cur.cycleResetAtMs) > 120_000
-      ) {
-        const w5 = WINDOW_SPECS['5h'];
-        recordCycleHistory('5h', cur.cycleResetAtMs - w5.windowMs, Math.min(cur.cycleResetAtMs, now), cur, 'manual_reset', now);
-      }
-      if (
-        patch?.weeklyResetAtMs !== undefined &&
-        cur.weeklyResetAtMs > 0 &&
-        Math.abs((Number(patch.weeklyResetAtMs) || 0) - cur.weeklyResetAtMs) > 120_000
-      ) {
-        const w7 = WINDOW_SPECS['7d'];
-        recordCycleHistory('7d', cur.weeklyResetAtMs - w7.windowMs, Math.min(cur.weeklyResetAtMs, now), cur, 'manual_reset', now);
+      for (const fam of ['gemini', 'claude_gpt']) {
+        for (const k of ['5h', '7d']) {
+          const spec = poolSpec(k, fam);
+          const curReset = Number(cur[spec.resetKey]) || 0;
+          if (
+            patch?.[spec.resetKey] !== undefined &&
+            curReset > 0 &&
+            Math.abs((Number(patch[spec.resetKey]) || 0) - curReset) > 120_000
+          ) {
+            recordCycleHistory(spec.kind, curReset - spec.windowMs, Math.min(curReset, now), cur, 'manual_reset', now, spec.family);
+          }
+        }
       }
       return { ok: true, prefs: savePrefs(patch) };
     } catch {
@@ -1240,27 +1313,25 @@ function handlePrefsQuery(data) {
 function handleHistoryQuery(data) {
   const action = data?.action || 'list';
   if (action === 'snapshot') {
-    const kind = data?.kind === '7d' ? '7d' : '5h';
-    const snap = buildWindowPayload(kind, '');
+    const spec = poolSpec(data?.kind, data?.family);
+    const snap = buildWindowPayload(spec.kind, '', spec.family);
     const prefs = loadPrefs();
     const cutoffMs = Number(data?.cutoffMs) > 0 ? Number(data.cutoffMs) : snap.cutoffMs;
     const endMs = Number(data?.endMs) > 0 ? Number(data.endMs) : (snap.windowEndMs || Date.now());
     const validReasons = new Set(['auto_reset', 'manual_reset', 'manual_snapshot']);
     const reason = validReasons.has(data?.reason) ? data.reason : 'manual_snapshot';
-    const calKey = kind === '7d' ? 'cal7d' : 'cal5h';
-    const targetKey = WINDOW_SPECS[kind].targetKey;
     const overridePrefs = { ...prefs };
     if (Number(data?.targetTokens) >= 10_000) {
-      overridePrefs[targetKey] = Math.round(Number(data.targetTokens));
+      overridePrefs[spec.targetKey] = Math.round(Number(data.targetTokens));
     }
     if (data?.calLeftPct !== undefined && data?.calTokens !== undefined) {
-      overridePrefs[calKey] = {
+      overridePrefs[spec.calKey] = {
         leftPct: Number(data.calLeftPct),
         tokens: Number(data.calTokens),
         resetAtMs: endMs,
       };
     }
-    const entry = recordCycleHistory(kind, cutoffMs, endMs, overridePrefs, reason, Date.now());
+    const entry = recordCycleHistory(spec.kind, cutoffMs, endMs, overridePrefs, reason, Date.now(), spec.family);
     return { ok: true, entry, history: loadHistory() };
   }
   if (action === 'delete' && data?.id) {
@@ -1433,9 +1504,10 @@ function startStandaloneHttpServer(port) {
     }
     if (path === '/api/window') {
       const kind = url.searchParams.get('kind') === '7d' ? '7d' : '5h';
+      const family = normFamily(url.searchParams.get('family'));
       const conv = resolveConversationId(url.searchParams.get('conversationId') || '', '');
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify(buildWindowPayload(kind, conv)));
+      res.end(JSON.stringify(buildWindowPayload(kind, conv, family)));
       return;
     }
     if (path === '/api/mini') {
@@ -1520,7 +1592,11 @@ if (sdk?.SidecarApp && hasSidecarEnv) {
   );
   app.api(
     '/api/window',
-    (data) => buildWindowPayload(data.kind === '7d' ? '7d' : '5h', resolveConversationId(data.conversationId, app.config?.conversationId || '')),
+    (data) => buildWindowPayload(
+      data.kind === '7d' ? '7d' : '5h',
+      resolveConversationId(data.conversationId, app.config?.conversationId || ''),
+      normFamily(data.family),
+    ),
     'GET',
   );
   app.api(
