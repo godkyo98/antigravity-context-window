@@ -300,13 +300,17 @@ function clampPct(val, fallback) {
 
 function defaultLimitForModel(model) {
   const m = String(model || '').toLowerCase();
-  if (!m) return 1_000_000;
+  if (!m) return 512_000;
+  if (m.includes('gemini-4') || m.includes('hydrogen') || m.includes('carbon') || m.includes('neon') || m.includes('argon')) {
+    return 512_000;
+  }
   if (m.includes('gemini')) return 1_000_000;
+  if (m.includes('claude-sonnet-5') || m.includes('claude-opus-5') || m.includes('claude-5')) return 512_000;
   if (m.includes('claude')) return m.includes('1m') ? 1_000_000 : 200_000;
   if (m.includes('gpt-5')) return 400_000;
   if (m.includes('o3') || m.includes('o4')) return 200_000;
   if (m.includes('gpt-4') || m.includes('o1')) return 128_000;
-  return 1_000_000;
+  return 512_000;
 }
 
 function formatModelLabel(model) {
