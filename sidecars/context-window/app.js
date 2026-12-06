@@ -114,6 +114,11 @@
       planTagUltra: '5× Pro',
       planUltraLimits: '5h: 35M · Tuần: 175M',
       chatStripLabel: 'Context chat',
+      cycleShareLabel: 'chu kỳ',
+      chatQuota5hTip: (pct, prefix, tok, limit, req, w7pct, allTok) =>
+        `Cuộc chat này tiêu thụ ${pct}% hạn mức ${prefix} (${tok} / ${limit} · ${req} req) · Tuần: ${w7pct}% · Tổng toàn chat: ${allTok}`,
+      convQuotaTip: (pct, kindUnit, tok, target, sharePct) =>
+        `Cuộc chat này dùng ${pct}% hạn mức ${kindUnit} (${tok} / ${target}) · Chiếm ${sharePct}% tổng lượt dùng chu kỳ này`,
     },
     en: {
       live: 'Live',
@@ -222,6 +227,11 @@
       planTagUltra: '5× Pro',
       planUltraLimits: '5h: 35M · Weekly: 175M',
       chatStripLabel: 'Chat Context',
+      cycleShareLabel: 'of cycle',
+      chatQuota5hTip: (pct, prefix, tok, limit, req, w7pct, allTok) =>
+        `This chat consumed ${pct}% of ${prefix} limit (${tok} / ${limit} · ${req} req) · Weekly: ${w7pct}% · All-time chat: ${allTok}`,
+      convQuotaTip: (pct, kindUnit, tok, target, sharePct) =>
+        `This chat consumed ${pct}% of ${kindUnit} limit (${tok} / ${target}) · ${sharePct}% share of current cycle`,
     },
   };
 
@@ -446,7 +456,12 @@
     if (l7) l7.textContent = fam === 'claude_gpt' ? 'C·7d' : '7d';
     const i5 = $('mini-5h-item');
     const i7 = $('mini-7d-item');
-    if (i5) i5.title = fam === 'claude_gpt' ? 'Claude / GPT 5h Quota' : 'Gemini 5h Quota';
+    if (i5) {
+      const chatQTip = chat?.quota
+        ? ` · Chat: ${chat.quota.pct5h}% (${fmtCompact(chat.quota.eff5h)})`
+        : '';
+      i5.title = `${fam === 'claude_gpt' ? 'Claude / GPT 5h Quota' : 'Gemini 5h Quota'}${chatQTip}`;
+    }
     if (i7) i7.title = fam === 'claude_gpt' ? 'Claude / GPT Weekly Quota' : 'Gemini Weekly Quota';
     if (slot5) renderMiniQuotaSlot('5h', slot5, warnPct, critPct, state.lang);
     if (slot7) renderMiniQuotaSlot('7d', slot7, warnPct, critPct, state.lang);
@@ -531,6 +546,31 @@
     pctEl.textContent = `${pct.toFixed(1)}%`;
     $('chat-strip-ratio').textContent = `${fmtCompact(current.usedTokens)} / ${fmtCompact(model.limit)}`;
     $('chat-strip-cache').textContent = `C ${Math.round(current.cacheHitPct)}%`;
+
+    const q5hEl = $('chat-strip-q5h');
+    if (q5hEl) {
+      const q = activeChat?.quota;
+      if (q) {
+        const prefix = q.family === 'claude_gpt' ? 'C·5h' : '5h';
+        const qPct = Number(q.pct5h) || 0;
+        const qLvl = qPct >= 50 ? 'crit' : qPct >= 25 ? 'warn' : '';
+        q5hEl.className = `strip-q5h ${qLvl}`;
+        q5hEl.textContent = `${prefix} ${qPct.toFixed(1)}%`;
+        q5hEl.dataset.family = q.family;
+        q5hEl.title = t.chatQuota5hTip(
+          qPct.toFixed(1),
+          prefix,
+          fmtCompact(q.eff5h),
+          fmtCompact(q.target5h),
+          q.req5h || 0,
+          (Number(q.pct7d) || 0).toFixed(1),
+          fmtCompact(q.effAll || q.eff5h),
+        );
+        q5hEl.classList.remove('hidden');
+      } else {
+        q5hEl.classList.add('hidden');
+      }
+    }
 
     const compEl = $('chat-strip-compacted');
     if (summary?.compactionCount > 0) {
@@ -743,6 +783,11 @@
       convsEl.innerHTML = conversations
         .map((c) => {
           const isCur = activeConversationId && c.id === activeConversationId;
+          const qPct = Number(c.quotaPct) || 0;
+          const sPct = Number(c.sharePct) || 0;
+          const qLevel = qPct >= 50 ? 'crit' : qPct >= 25 ? 'warn' : '';
+          const kindUnit = is7d ? t.histKind7d : t.histKind5h;
+          const qBarW = Math.min(100, Math.max(qPct > 0 ? 2 : 0, qPct));
           return `
             <div class="step-row">
               <div class="step-top">
@@ -754,14 +799,19 @@
                 </span>
                 <span class="step-nums">
                   <span>${fmtCompact(c.effectiveTokens)}</span>
+                  <span class="conv-quota-pill ${qLevel}" title="${esc(t.convQuotaTip(qPct.toFixed(1), kindUnit, fmtCompact(c.effectiveTokens), fmtCompact(reference.targetTokens), sPct.toFixed(0)))}">${qPct.toFixed(1)}% ${esc(kindUnit)}</span>
                 </span>
               </div>
               <div class="outline-prompt">${esc(c.preview)}</div>
               <div class="step-tools">
                 <span class="tool-chip">${c.requests} req</span>
+                <span class="tool-chip">${sPct.toFixed(0)}% ${esc(t.cycleShareLabel)}</span>
                 <span class="tool-chip">in ${fmtCompact(c.uncachedInput)}</span>
                 <span class="tool-chip">out ${fmtCompact(c.output)}</span>
                 <span class="step-cache-note">cache ${fmtCompact(c.cacheRead)}</span>
+              </div>
+              <div class="conv-quota-bar" aria-hidden="true">
+                <div class="conv-quota-fill ${qLevel}" style="width: ${qBarW.toFixed(1)}%"></div>
               </div>
             </div>
           `;
@@ -1058,6 +1108,13 @@
   // UI Events
   $('view-tab-5h').addEventListener('click', () => switchViewScope('5h'));
   $('view-tab-7d').addEventListener('click', () => switchViewScope('7d'));
+  $('chat-strip-q5h')?.addEventListener('click', () => {
+    const fam = $('chat-strip-q5h').dataset.family === 'claude_gpt' ? 'claude_gpt' : 'gemini';
+    state.family = fam;
+    try { sessionStorage.setItem('cw_view_family', state.family); } catch {}
+    switchBreakdownTab('convs');
+    switchViewScope('5h');
+  });
   $('pool-tab-gemini')?.addEventListener('click', () => switchPoolFamily('gemini'));
   $('pool-tab-cgpt')?.addEventListener('click', () => switchPoolFamily('claude_gpt'));
   $('r5-separate-note')?.addEventListener('click', () => {
@@ -1115,10 +1172,6 @@
     const { resetKey, calKey } = poolFieldKeys(kind);
     savePrefsPatch({ [resetKey]: nextResetMs, [calKey]: null }).then(() => pollWindow(kind, state.family));
   }
-
-  $('r5-reset-at-btn').addEventListener('click', () => {
-    applyResetAtTime('5h', $('r5-reset-at').value, 0);
-  });
 
   $('r5-sync-btn').addEventListener('click', () => {
     const h = Math.max(0, Math.min(5, Number($('r5-sync-h').value) || 0));

@@ -740,6 +740,31 @@ button { cursor: pointer; }
   white-space: nowrap;
 }
 
+.strip-q5h {
+  font-family: var(--cw-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--cw-primary) 32%, var(--cw-border));
+  background: color-mix(in srgb, var(--cw-primary) 13%, transparent);
+  color: var(--cw-primary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.15s, border-color 0.15s;
+}
+.strip-q5h:hover { background: color-mix(in srgb, var(--cw-primary) 22%, transparent); }
+.strip-q5h.warn {
+  color: var(--cw-warning);
+  border-color: color-mix(in srgb, var(--cw-warning) 40%, var(--cw-border));
+  background: color-mix(in srgb, var(--cw-warning) 14%, transparent);
+}
+.strip-q5h.crit {
+  color: var(--cw-error);
+  border-color: color-mix(in srgb, var(--cw-error) 42%, var(--cw-border));
+  background: color-mix(in srgb, var(--cw-error) 15%, transparent);
+}
+
 /* Dashboard */
 .dashboard {
   flex: 1 1 auto;
@@ -1041,6 +1066,37 @@ button { cursor: pointer; }
 }
 .delta-badge.up { color: var(--cw-warning); background: color-mix(in srgb, var(--cw-warning) 14%, transparent); }
 .delta-badge.down { color: var(--cw-success); background: color-mix(in srgb, var(--cw-success) 14%, transparent); }
+
+.conv-quota-pill {
+  font-family: var(--cw-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--cw-primary) 14%, transparent);
+  color: var(--cw-primary);
+  white-space: nowrap;
+}
+.conv-quota-pill.warn { color: var(--cw-warning); background: color-mix(in srgb, var(--cw-warning) 16%, transparent); }
+.conv-quota-pill.crit { color: var(--cw-error); background: color-mix(in srgb, var(--cw-error) 16%, transparent); }
+
+.conv-quota-bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--cw-track);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.conv-quota-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cw-primary);
+  transition: width 0.25s ease;
+}
+.conv-quota-fill.warn { background: var(--cw-warning); }
+.conv-quota-fill.crit { background: var(--cw-error); }
 
 .step-tools {
   display: flex;

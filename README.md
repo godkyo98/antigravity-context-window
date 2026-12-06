@@ -2,8 +2,8 @@
 
 A lightweight, zero-dependency UI sidecar plugin for **Google Antigravity Desktop** that monitors:
 
-- **Dual Quota Pools (`Gemini` & `Claude / GPT`)**: `5h Limit` & `Weekly Limit` dashboards with separate pool switcher, **Plan presets** (`Free`, `Google AI Plus`, `Google AI Pro`, `Google AI Ultra`), exact `"Resets in"` sync + **"Reset at"** backfill + **"Just reset"**, **1-point & delta `% left` calibration**, and persistent **Quota History** across cycles (`1% ≈ tokens` comparison).
-- **Compact Active-Chat Context Strip**: lightweight 1-line bar at the top showing the current chat's Context Window usage (`%`, `used / limit`, Cache Hit %, and compaction alert) without cluttering the quota dashboard.
+- **Dual Quota Pools (`Gemini` & `Claude / GPT`)**: `5h Limit` & `Weekly Limit` dashboards with separate pool switcher, **Plan presets** (`Free`, `Google AI Plus`, `Google AI Pro`, `Google AI Ultra`), exact `"Resets in"` sync + Weekly **"Reset at"** backfill + **"Just reset"**, **1-point & delta `% left` calibration**, per-conversation **quota `%` impact** & cycle share bars, and persistent **Quota History** across cycles (`1% ≈ tokens` comparison).
+- **Compact Active-Chat Context Strip**: lightweight 1-line bar at the top showing the current chat's Context Window usage (`%`, `used / limit`, Cache Hit %, compaction alert) plus a live **`5h X%`** (`C·5h X%`) badge showing how much of the 5-hour quota limit the active conversation is consuming.
 - **Floating Mini Bar & Settings Sheet**: compact 2-row always-available window (`http://127.0.0.1:47890/mini`) that auto-switches between Gemini (`5h`/`7d`) and Claude/GPT (`C·5h`/`C·7d`) based on the active chat, plus a floating overlay **Settings (`⚙`)** sheet organized into **Quota** and **Chat & App** tabs.
 - **Global Agent Reply Language**: built-in `PreInvocation` hook lets you switch Antigravity Agent's reply/planning language (`Auto`, `Tiếng Việt`, `English`, `日本語`, `한국어`, `中文`) globally from Settings without per-project `GEMINI.md` files.
 - **Obsidian Earth & Light Themes**: automatically follows Antigravity / OS Light & Dark mode (`Auto`), featuring a warm brown-black + platinum-gold dark theme (`Obsidian Earth`) and a clean light theme, plus optional custom wallpaper URL.
@@ -35,7 +35,7 @@ Antigravity does not expose a local API for server-side account quota percentage
 For higher accuracy on your account and model mix:
 1. Choose your plan on the welcome screen (or switch plans anytime under **Settings (`⚙`) → Quota**).
 2. Pick **Gemini** or **Claude / GPT** on the quota hero switcher, and choose **5h Limit** or **Weekly Limit**.
-3. Open **Settings (`⚙`)** and either enter **"Resets in"** from Antigravity's **Usage** popup or enter the past **"Reset at"** time (**Since then**) if you forgot to reset earlier.
+3. Open **Settings (`⚙`)** to enter **"Resets in"** from Antigravity's **Usage** popup (the `5h` timer auto-renews on your first prompt after expiry; **Weekly** also includes a **"Reset at"** time backfill if the weekly quota resets early).
 4. Enter your current **`% left`** under **Anchor to Usage "% left"** — it anchors immediately, automatically estimates your real pool ceiling when usage is `≥ 8%`, and refines the slope on subsequent entries in the same cycle.
 
 ## Requirements

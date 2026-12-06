@@ -547,6 +547,80 @@ function computeChatMetrics(parsed, prefs) {
   };
 }
 
+function resolveReadOnlyCutoff(spec, prefs, now) {
+  const storedReset = Number(prefs?.[spec.resetKey]) || 0;
+  if (storedReset > now) return storedReset - spec.windowMs;
+  if (storedReset > 0) {
+    const times = collectStepTimestampsSince(storedReset, now, spec.family);
+    let cursor = storedReset;
+    let awaiting = true;
+    let newEnd = 0;
+    for (const t of times) {
+      if (t < cursor) continue;
+      if (t + spec.windowMs > now) {
+        newEnd = t + spec.windowMs;
+        awaiting = false;
+        break;
+      }
+      cursor = t + spec.windowMs;
+    }
+    return awaiting ? cursor : newEnd - spec.windowMs;
+  }
+  return now - spec.windowMs;
+}
+
+function summarizeChatQuota(parsed, modelId, prefs, now = Date.now()) {
+  const fam = modelFamilyOf(modelId);
+  const spec5 = poolSpec('5h', fam);
+  const spec7 = poolSpec('7d', fam);
+  const cached5 = windowCache.get(`5h:${fam}`)?.payload;
+  const cached7 = windowCache.get(`7d:${fam}`)?.payload;
+  const cutoff5h = cached5 && (!cached5.isSyncedCycle || cached5.windowEndMs > now)
+    ? cached5.cutoffMs
+    : resolveReadOnlyCutoff(spec5, prefs, now);
+  const cutoff7d = cached7 && (!cached7.isSyncedCycle || cached7.windowEndMs > now)
+    ? cached7.cutoffMs
+    : resolveReadOnlyCutoff(spec7, prefs, now);
+
+  let eff5h = 0;
+  let req5h = 0;
+  let eff7d = 0;
+  let effAll = 0;
+  const maxMs = now + 60_000;
+  for (const s of parsed.steps || []) {
+    if (modelFamilyOf(s.model) !== fam) continue;
+    const eff = s.inputTokens + s.outputTokens;
+    effAll += eff;
+    const ms = Date.parse(s.createdAt);
+    if (!Number.isFinite(ms) || ms > maxMs) continue;
+    if (ms >= cutoff5h) {
+      eff5h += eff;
+      req5h += 1;
+    }
+    if (ms >= cutoff7d) {
+      eff7d += eff;
+    }
+  }
+
+  const target5h = Number(prefs?.[spec5.targetKey]) || spec5.defaultTarget;
+  const target7d = Number(prefs?.[spec7.targetKey]) || spec7.defaultTarget;
+  const pct5h = target5h > 0 ? Math.round((eff5h / target5h) * 1000) / 10 : 0;
+  const pct7d = target7d > 0 ? Math.round((eff7d / target7d) * 1000) / 10 : 0;
+  const pctAllOn5h = target5h > 0 ? Math.round((effAll / target5h) * 1000) / 10 : 0;
+  return {
+    family: fam,
+    eff5h,
+    req5h,
+    target5h,
+    pct5h,
+    eff7d,
+    target7d,
+    pct7d,
+    effAll,
+    pctAllOn5h,
+  };
+}
+
 function buildCompactChatSummary(requestedConv, prefs) {
   const conv = resolveConversationId(requestedConv, '');
   if (!conv || !ID_RE.test(conv)) return { found: false, conversationId: null };
@@ -555,11 +629,13 @@ function buildCompactChatSummary(requestedConv, prefs) {
   const parsed = parseTranscript(transcriptPath);
   if (!parsed || !parsed.steps.length) return { found: false, conversationId: conv };
   const { model, current } = computeChatMetrics(parsed, prefs);
+  const quota = summarizeChatQuota(parsed, model.id, prefs);
   return {
     found: true,
     conversationId: conv,
     model,
     current,
+    quota,
     summary: {
       isActive: parsed.isActive,
       compactionCount: parsed.compactionCount,
@@ -615,6 +691,7 @@ function buildContextPayload(conv, clientEtag) {
   }
 
   const { model, current } = computeChatMetrics(parsed, prefs);
+  const quota = summarizeChatQuota(parsed, model.id, prefs);
   const sessionCachePct =
     parsed.totals.allInput > 0
       ? Math.round((parsed.totals.cacheRead / parsed.totals.allInput) * 1000) / 10
@@ -628,6 +705,7 @@ function buildContextPayload(conv, clientEtag) {
     bootId: BOOT_ID,
     model,
     current,
+    quota,
     summary: {
       totalSteps: parsed.totalSteps,
       modelSteps: parsed.modelSteps,
@@ -1143,6 +1221,12 @@ function buildWindowPayload(kind, activeConv, family = 'gemini') {
     : (refTarget > 0 ? (effectiveTokens / refTarget) * 100 : 0);
   const refPct = Math.round(Math.min(999, Math.max(0, rawPct)) * 10) / 10;
 
+  const conversations = convList.slice(0, 30).map((c) => {
+    const quotaPct = refTarget > 0 ? Math.round((c.effectiveTokens / refTarget) * 1000) / 10 : 0;
+    const sharePct = effectiveTokens > 0 ? Math.round((c.effectiveTokens / effectiveTokens) * 1000) / 10 : 0;
+    return { ...c, quotaPct, sharePct };
+  });
+
   const payload = {
     kind: normKind,
     family: normFam,
@@ -1184,7 +1268,7 @@ function buildWindowPayload(kind, activeConv, family = 'gemini') {
     newestStepMs: newestStepMs || null,
     buckets,
     byModel,
-    conversations: convList.slice(0, 30),
+    conversations,
     history: loadHistory().slice(0, 60),
     prefs,
   };
