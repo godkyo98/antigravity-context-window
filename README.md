@@ -27,10 +27,10 @@ Antigravity does not expose a local API for server-side account quota percentage
 
 | Plan | Gemini 5h | Gemini 7d | Claude/GPT 5h | Claude/GPT 7d |
 | --- | ---: | ---: | ---: | ---: |
-| **Free** | `1.75M` | `8.75M` | `250K` | `500K` |
-| **Google AI Plus** | `3.5M` | `17.5M` | `500K` | `1M` |
-| **Google AI Pro** | `7M` | `35M` | `750K` | `1.75M` |
-| **Google AI Ultra** | `35M` | `175M` | `3.5M` | `8.75M` |
+| **Free** | `2.5M` | `10M` | `250K` | `500K` |
+| **Google AI Plus** | `5M` | `20M` | `500K` | `1M` |
+| **Google AI Pro** | `10M` | `40M` | `750K` | `1.75M` |
+| **Google AI Ultra** | `50M` | `200M` | `3.5M` | `8.75M` |
 
 For higher accuracy on your account and model mix:
 1. Choose your plan on the welcome screen (or switch plans anytime under **Settings (`⚙`) → Quota**).

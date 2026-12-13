@@ -122,10 +122,10 @@ function saveHistory(list) {
 }
 
 const PLAN_PRESETS = {
-  free: { label: 'Free', target5h: 1_750_000, target7d: 8_750_000, cgpt5h: 250_000, cgpt7d: 500_000 },
-  plus: { label: 'Google AI Plus', target5h: 3_500_000, target7d: 17_500_000, cgpt5h: 500_000, cgpt7d: 1_000_000 },
-  pro: { label: 'Google AI Pro', target5h: 7_000_000, target7d: 35_000_000, cgpt5h: 750_000, cgpt7d: 1_750_000 },
-  ultra: { label: 'Google AI Ultra', target5h: 35_000_000, target7d: 175_000_000, cgpt5h: 3_500_000, cgpt7d: 8_750_000 },
+  free: { label: 'Free', target5h: 2_500_000, target7d: 10_000_000, cgpt5h: 250_000, cgpt7d: 500_000 },
+  plus: { label: 'Google AI Plus', target5h: 5_000_000, target7d: 20_000_000, cgpt5h: 500_000, cgpt7d: 1_000_000 },
+  pro: { label: 'Google AI Pro', target5h: 10_000_000, target7d: 40_000_000, cgpt5h: 750_000, cgpt7d: 1_750_000 },
+  ultra: { label: 'Google AI Ultra', target5h: 50_000_000, target7d: 200_000_000, cgpt5h: 3_500_000, cgpt7d: 8_750_000 },
 };
 
 const DEFAULT_PREFS = {
@@ -771,7 +771,7 @@ const WINDOW_SPECS = {
     cacheTtlMs: 4000,
     resetKey: 'cycleResetAtMs',
     targetKey: 'rolling5hTarget',
-    defaultTarget: 5_000_000,
+    defaultTarget: 10_000_000,
   },
   '7d': {
     windowMs: 7 * 24 * 60 * 60 * 1000,
@@ -779,7 +779,7 @@ const WINDOW_SPECS = {
     cacheTtlMs: 8000,
     resetKey: 'weeklyResetAtMs',
     targetKey: 'weeklyTarget',
-    defaultTarget: 50_000_000,
+    defaultTarget: 40_000_000,
   },
 };
 const windowCache = new Map();
