@@ -1,7 +1,7 @@
 {
   "name": "context-window",
   "displayName": "Context Window",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "5-hour & Weekly quota monitor for both Gemini and Claude/GPT pools on Antigravity Desktop with per-conversation 5h/7d quota % impact, compact Context Window strip, Free/Plus/Pro/Ultra presets, % left calibration, quota history, floating Settings sheet, 2-row Mini Bar, and global Agent Reply Language control.",
   "logo": "assets/logo.svg",
   "author": {

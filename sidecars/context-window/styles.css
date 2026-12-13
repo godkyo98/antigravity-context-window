@@ -931,7 +931,13 @@ button { cursor: pointer; }
   gap: 2px;
 }
 
-.stat-label { font-size: clamp(10px, 2.2cqi, 11.5px); color: var(--cw-fg-muted); }
+.stat-label {
+  font-size: clamp(9.5px, 2.2cqi, 11.5px);
+  color: var(--cw-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .stat-val { font-size: clamp(13.5px, 3.3cqi, 18px); font-weight: 600; font-variant-numeric: tabular-nums; }
 .stat-sub {
   font-size: clamp(10px, 2.2cqi, 11px);
@@ -1580,15 +1586,11 @@ body.mini-mode {
   .strip-cache {
     display: none;
   }
-  .stats-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
-/* Intermediate wide pane (441px - 599px): 4 stat tiles in 1 clean horizontal row */
-@container cw (min-width: 441px) and (max-width: 599px) {
+@container cw (max-width: 235px) {
   .stats-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
