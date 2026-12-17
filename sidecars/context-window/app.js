@@ -119,6 +119,13 @@
         `Cuộc chat này tiêu thụ ${pct}% hạn mức ${prefix} (${tok} / ${limit} · ${req} req) · Tuần: ${w7pct}% · Tổng toàn chat: ${allTok}`,
       convQuotaTip: (pct, kindUnit, tok, target, sharePct) =>
         `Cuộc chat này dùng ${pct}% hạn mức ${kindUnit} (${tok} / ${target}) · Chiếm ${sharePct}% tổng lượt dùng chu kỳ này`,
+      accSectionLabel: 'Tài khoản quota (tách riêng chu kỳ & token theo từng nick):',
+      accNewPlaceholder: 'Tên nick mới (vd: Nick phụ)',
+      accCutNow: 'Từ bây giờ',
+      accCut5h: 'Từ đầu phiên 5h',
+      accAddBtn: '+ Thêm',
+      accRenameBtn: 'Đổi tên',
+      accSwitchTip: 'Chuyển qua nick này từ thời điểm hiện tại (không làm mất chu kỳ nick kia)',
     },
     en: {
       live: 'Live',
@@ -232,6 +239,13 @@
         `This chat consumed ${pct}% of ${prefix} limit (${tok} / ${limit} · ${req} req) · Weekly: ${w7pct}% · All-time chat: ${allTok}`,
       convQuotaTip: (pct, kindUnit, tok, target, sharePct) =>
         `This chat consumed ${pct}% of ${kindUnit} limit (${tok} / ${target}) · ${sharePct}% share of current cycle`,
+      accSectionLabel: 'Quota Accounts (isolate cycles & tokens per account):',
+      accNewPlaceholder: 'New account (e.g. Alt 2)',
+      accCutNow: 'From now',
+      accCut5h: 'From 5h cycle start',
+      accAddBtn: '+ Add',
+      accRenameBtn: 'Rename',
+      accSwitchTip: 'Switch to this account from now (keeps previous account cycles intact)',
     },
   };
 
@@ -384,6 +398,10 @@
       const k = el.getAttribute('data-i18n');
       if (typeof t[k] === 'string') el.textContent = t[k];
     });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+      const k = el.getAttribute('data-i18n-placeholder');
+      if (typeof t[k] === 'string') el.placeholder = t[k];
+    });
   }
 
   function updateActivityIndicator(isActive) {
@@ -460,7 +478,8 @@
       const chatQTip = chat?.quota
         ? ` · Chat: ${chat.quota.pct5h}% (${fmtCompact(chat.quota.eff5h)})`
         : '';
-      i5.title = `${fam === 'claude_gpt' ? 'Claude / GPT 5h Quota' : 'Gemini 5h Quota'}${chatQTip}`;
+      const accPrefix = data?.account?.list?.length > 1 ? `[${data.account.name}] ` : '';
+      i5.title = `${accPrefix}${fam === 'claude_gpt' ? 'Claude / GPT 5h Quota' : 'Gemini 5h Quota'}${chatQTip}`;
     }
     if (i7) i7.title = fam === 'claude_gpt' ? 'Claude / GPT Weekly Quota' : 'Gemini Weekly Quota';
     if (slot5) renderMiniQuotaSlot('5h', slot5, warnPct, critPct, state.lang);
@@ -587,7 +606,7 @@
     const is7d = payload.kind === '7d';
     const curFam = payload.family === 'claude_gpt' ? 'claude_gpt' : 'gemini';
     const isCgpt = curFam === 'claude_gpt';
-    const { totals, families, plan, reference, resetInMs, isSyncedCycle, awaitingFirstTurn, buckets, byModel, conversations, history, activeConversationId, activeChat, prefs } = payload;
+    const { totals, families, plan, account, reference, resetInMs, isSyncedCycle, awaitingFirstTurn, buckets, byModel, conversations, history, activeConversationId, activeChat, prefs } = payload;
     if (prefs?.lang && prefs.lang !== state.lang) {
       state.lang = prefs.lang;
       applyTranslations();
@@ -598,6 +617,7 @@
     if (syncOnboarding(prefs)) return;
     $('rolling-view').classList.remove('hidden');
     renderCompactChatStrip(activeChat, prefs);
+    renderAccounts(account, t);
     const poolGemTab = $('pool-tab-gemini');
     const poolCgptTab = $('pool-tab-cgpt');
     if (poolGemTab && poolCgptTab) {
@@ -877,6 +897,7 @@
                 <span class="step-left">
                   <span class="active-conv-pill">${esc(kindLabel)}</span>
                   <span class="tool-chip">${h.family === 'claude_gpt' ? 'C/GPT' : 'Gemini'}</span>
+                  ${h.accountName && ((account?.list?.length || 1) > 1 || (h.accountId && h.accountId !== 'main')) ? `<span class="tool-chip">${esc(h.accountName)}</span>` : ''}
                   <span class="step-num">${esc(planLabel)}</span>
                   <span class="tool-chip">${esc(reasonLabel)}</span>
                 </span>
@@ -899,6 +920,54 @@
           `;
         })
         .join('');
+    }
+  }
+
+  function renderAccounts(account, t) {
+    const list = account?.list || [];
+    const activeId = account?.id || 'main';
+    const activeName = account?.name || 'Nick chính';
+    const chip = $('account-chip');
+    if (chip) {
+      chip.textContent = list.length > 1 ? activeName : `${activeName} · +`;
+    }
+    const bar = $('account-bar');
+    if (bar) {
+      bar.classList.toggle('hidden', list.length <= 1);
+      if (list.length > 1) {
+        bar.innerHTML =
+          list
+            .map((a) => `<button type="button" class="acc-pill ${a.id === activeId ? 'active' : ''}" data-acc-id="${esc(a.id)}" title="${esc(t.accSwitchTip)}">${esc(a.name)}</button>`)
+            .join('') +
+          `<button type="button" class="acc-pill add" id="acc-bar-add" title="${esc(t.accAddBtn)}">+</button>`;
+      } else {
+        bar.innerHTML = '';
+      }
+    }
+    const setList = $('account-list');
+    if (setList) {
+      setList.innerHTML = list
+        .map((a) => `<button type="button" class="preset-btn ${a.id === activeId ? 'active' : ''}" data-acc-id="${esc(a.id)}" title="${esc(t.accSwitchTip)}">${esc(a.name)}</button>`)
+        .join('');
+    }
+    const renameInput = $('acc-rename-input');
+    if (renameInput && document.activeElement !== renameInput) {
+      renameInput.value = activeName;
+    }
+    $('acc-delete-btn')?.classList.toggle('hidden', list.length <= 1);
+  }
+
+  async function accountAction(payload) {
+    try {
+      const q = encodeURIComponent(JSON.stringify(payload));
+      const res = await apiGet(`/api/prefs?account=${q}`);
+      if (res?.ok) {
+        state.etag = '';
+        await pollWindow(state.viewScope, state.family);
+      }
+      return res;
+    } catch {
+      return null;
     }
   }
 
@@ -1364,6 +1433,61 @@
 
   $('btn-settings').addEventListener('click', () => {
     setSettingsOpen(!state.settingsOpen);
+  });
+
+  $('account-chip')?.addEventListener('click', () => {
+    switchSettingsTab('quota');
+    setSettingsOpen(true);
+    setTimeout(() => $('acc-new-name')?.focus(), 50);
+  });
+
+  $('account-bar')?.addEventListener('click', (e) => {
+    if (e.target.closest('#acc-bar-add')) {
+      switchSettingsTab('quota');
+      setSettingsOpen(true);
+      setTimeout(() => $('acc-new-name')?.focus(), 50);
+      return;
+    }
+    const btn = e.target.closest('[data-acc-id]');
+    if (!btn) return;
+    accountAction({ action: 'switch', id: btn.dataset.accId });
+  });
+
+  $('account-list')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-acc-id]');
+    if (!btn) return;
+    accountAction({ action: 'switch', id: btn.dataset.accId });
+  });
+
+  $('acc-add-btn')?.addEventListener('click', async () => {
+    const input = $('acc-new-name');
+    const name = input?.value.trim() || '';
+    const mode = $('acc-cut-mode')?.value || 'now';
+    let cutFromMs;
+    if (mode === '5h_start') {
+      try {
+        const w5 = await apiGet(`/api/window?kind=5h&family=${encodeURIComponent(state.family)}`);
+        if (w5?.oldestStepMs && w5.oldestStepMs < Date.now()) {
+          cutFromMs = Math.max(0, w5.oldestStepMs - 1000);
+        } else if (w5?.cutoffMs && w5.cutoffMs < Date.now()) {
+          cutFromMs = w5.cutoffMs;
+        }
+      } catch {}
+    }
+    const res = await accountAction({ action: 'create', name, cutFromMs });
+    if (res?.ok && input) input.value = '';
+  });
+
+  $('acc-rename-btn')?.addEventListener('click', () => {
+    const name = $('acc-rename-input')?.value.trim() || '';
+    if (!name) return;
+    accountAction({ action: 'rename', name });
+  });
+
+  $('acc-delete-btn')?.addEventListener('click', () => {
+    const curId = state.rollingData?.account?.id;
+    if (!curId) return;
+    accountAction({ action: 'delete', id: curId });
   });
 
   $('btn-settings-close')?.addEventListener('click', () => setSettingsOpen(false));

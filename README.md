@@ -2,6 +2,7 @@
 
 A lightweight, zero-dependency UI sidecar plugin for **Google Antigravity Desktop** that monitors:
 
+- **Multi-Account Quota Profiles**: switch between Google accounts in 1 click (or add a new profile starting *"From now"* / *"From 5h cycle start"*) — each account owns isolated time intervals, independent `5h` & `Weekly` reset timers, `% left` calibration, and history without polluting your primary account's weekly cycle.
 - **Dual Quota Pools (`Gemini` & `Claude / GPT`)**: `5h Limit` & `Weekly Limit` dashboards with separate pool switcher, **Plan presets** (`Free`, `Google AI Plus`, `Google AI Pro`, `Google AI Ultra`), exact `"Resets in"` sync + Weekly **"Reset at"** backfill + **"Just reset"**, **1-point & delta `% left` calibration**, per-conversation **quota `%` impact** & cycle share bars, and persistent **Quota History** across cycles (`1% ≈ tokens` comparison).
 - **Compact Active-Chat Context Strip**: lightweight 1-line bar at the top showing the current chat's Context Window usage (`%`, `used / limit`, Cache Hit %, compaction alert) plus a live **`5h X%`** (`C·5h X%`) badge showing how much of the 5-hour quota limit the active conversation is consuming.
 - **Floating Mini Bar & Settings Sheet**: compact 2-row always-available window (`http://127.0.0.1:47890/mini`) that auto-switches between Gemini (`5h`/`7d`) and Claude/GPT (`C·5h`/`C·7d`) based on the active chat, plus a floating overlay **Settings (`⚙`)** sheet organized into **Quota** and **Chat & App** tabs.

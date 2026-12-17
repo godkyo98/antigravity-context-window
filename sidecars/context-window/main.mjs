@@ -150,7 +150,26 @@ const DEFAULT_PREFS = {
   cgptCal7d: null,
   bgImage: '',
   modelLimits: {},
+  activeAccountId: 'main',
+  accounts: null,
 };
+
+const ACCOUNT_QUOTA_KEYS = [
+  'plan',
+  'planConfigured',
+  'rolling5hTarget',
+  'cycleResetAtMs',
+  'weeklyTarget',
+  'weeklyResetAtMs',
+  'cal5h',
+  'cal7d',
+  'cgpt5hTarget',
+  'cgptCycleResetAtMs',
+  'cgptWeeklyTarget',
+  'cgptWeeklyResetAtMs',
+  'cgptCal5h',
+  'cgptCal7d',
+];
 
 let prefsVersion = 1;
 const VALID_THEMES = new Set(['auto', 'light', 'midnight']);
@@ -171,109 +190,136 @@ function sanitizeCal(c) {
   }
   return { tokens: Math.round(tokens), leftPct, resetAtMs: Math.round(resetAtMs) };
 }
+function pickTargetNum(v, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 10_000 ? Math.round(n) : fallback;
+}
+function pickResetNum(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+function sanitizeSpans(spans, fallbackStart = 0) {
+  if (!Array.isArray(spans) || !spans.length) return [[fallbackStart, null]];
+  const out = [];
+  for (const item of spans) {
+    if (!Array.isArray(item) || item.length < 1) continue;
+    const s = Number(item[0]);
+    const e = item[1] === null || item[1] === undefined ? null : Number(item[1]);
+    if (!Number.isFinite(s) || s < 0) continue;
+    if (e !== null && (!Number.isFinite(e) || e <= s)) continue;
+    out.push([Math.round(s), e === null ? null : Math.round(e)]);
+  }
+  return out.length ? out : [[fallbackStart, null]];
+}
+function sanitizeAccountProfile(id, raw, fallbackQuota = DEFAULT_PREFS) {
+  const plan = VALID_PLANS.has(raw?.plan) ? raw.plan : (VALID_PLANS.has(fallbackQuota?.plan) ? fallbackQuota.plan : 'pro');
+  const pPreset = PLAN_PRESETS[plan] || PLAN_PRESETS.pro;
+  const nameRaw = typeof raw?.name === 'string' ? raw.name.trim().slice(0, 32) : '';
+  return {
+    id,
+    name: nameRaw || (id === 'main' ? 'Nick chính' : id),
+    plan,
+    planConfigured: typeof raw?.planConfigured === 'boolean' ? raw.planConfigured : Boolean(fallbackQuota?.planConfigured),
+    rolling5hTarget: pickTargetNum(raw?.rolling5hTarget, pPreset.target5h),
+    cycleResetAtMs: pickResetNum(raw?.cycleResetAtMs),
+    weeklyTarget: pickTargetNum(raw?.weeklyTarget, pPreset.target7d),
+    weeklyResetAtMs: pickResetNum(raw?.weeklyResetAtMs),
+    cal5h: sanitizeCal(raw?.cal5h),
+    cal7d: sanitizeCal(raw?.cal7d),
+    cgpt5hTarget: pickTargetNum(raw?.cgpt5hTarget, pPreset.cgpt5h),
+    cgptCycleResetAtMs: pickResetNum(raw?.cgptCycleResetAtMs),
+    cgptWeeklyTarget: pickTargetNum(raw?.cgptWeeklyTarget, pPreset.cgpt7d),
+    cgptWeeklyResetAtMs: pickResetNum(raw?.cgptWeeklyResetAtMs),
+    cgptCal5h: sanitizeCal(raw?.cgptCal5h),
+    cgptCal7d: sanitizeCal(raw?.cgptCal7d),
+    spans: sanitizeSpans(raw?.spans, 0),
+  };
+}
+function mirrorActiveAccount(prefsObj) {
+  const acc = prefsObj.accounts?.[prefsObj.activeAccountId];
+  if (!acc) return prefsObj;
+  for (const k of ACCOUNT_QUOTA_KEYS) {
+    prefsObj[k] = acc[k] ?? DEFAULT_PREFS[k];
+  }
+  return prefsObj;
+}
+function activeAccountProfile(prefs) {
+  const id = prefs?.activeAccountId || 'main';
+  return prefs?.accounts?.[id] || null;
+}
+function activeAccountSpans(prefs) {
+  return activeAccountProfile(prefs)?.spans || null;
+}
+function stepOwnedBySpans(ms, spans) {
+  if (!Array.isArray(spans) || !spans.length) return true;
+  for (let i = 0; i < spans.length; i += 1) {
+    const [s, e] = spans[i];
+    if (ms >= s && (e === null || ms < e)) return true;
+  }
+  return false;
+}
+function buildDefaultPrefs() {
+  const main = sanitizeAccountProfile('main', { ...DEFAULT_PREFS, name: 'Nick chính', spans: [[0, null]] }, DEFAULT_PREFS);
+  return mirrorActiveAccount({
+    ...DEFAULT_PREFS,
+    modelLimits: {},
+    activeAccountId: 'main',
+    accounts: { main },
+  });
+}
 function loadPrefs() {
   const file = prefsFilePath();
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf-8'));
     const plan = VALID_PLANS.has(parsed?.plan) ? parsed.plan : 'pro';
-    const refTarget = Number(parsed?.rolling5hTarget);
-    const cycleReset = Number(parsed?.cycleResetAtMs);
-    const wkTarget = Number(parsed?.weeklyTarget);
-    const wkReset = Number(parsed?.weeklyResetAtMs);
-    const pickTarget = (v, fallback) => (Number.isFinite(Number(v)) && Number(v) >= 10_000 ? Math.round(Number(v)) : fallback);
-    const pickReset = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0);
-    return {
+    const baseQuota = {
+      plan,
+      planConfigured: Boolean(parsed?.planConfigured),
+      rolling5hTarget: pickTargetNum(parsed?.rolling5hTarget, PLAN_PRESETS[plan]?.target5h || PLAN_PRESETS.pro.target5h),
+      cycleResetAtMs: pickResetNum(parsed?.cycleResetAtMs),
+      weeklyTarget: pickTargetNum(parsed?.weeklyTarget, PLAN_PRESETS[plan]?.target7d || PLAN_PRESETS.pro.target7d),
+      weeklyResetAtMs: pickResetNum(parsed?.weeklyResetAtMs),
+      cal5h: sanitizeCal(parsed?.cal5h),
+      cal7d: sanitizeCal(parsed?.cal7d),
+      cgpt5hTarget: pickTargetNum(parsed?.cgpt5hTarget, PLAN_PRESETS[plan]?.cgpt5h || PLAN_PRESETS.pro.cgpt5h),
+      cgptCycleResetAtMs: pickResetNum(parsed?.cgptCycleResetAtMs),
+      cgptWeeklyTarget: pickTargetNum(parsed?.cgptWeeklyTarget, PLAN_PRESETS[plan]?.cgpt7d || PLAN_PRESETS.pro.cgpt7d),
+      cgptWeeklyResetAtMs: pickResetNum(parsed?.cgptWeeklyResetAtMs),
+      cgptCal5h: sanitizeCal(parsed?.cgptCal5h),
+      cgptCal7d: sanitizeCal(parsed?.cgptCal7d),
+    };
+    const accounts = {};
+    if (parsed?.accounts && typeof parsed.accounts === 'object' && Object.keys(parsed.accounts).length > 0) {
+      for (const [k, raw] of Object.entries(parsed.accounts)) {
+        const cleanId = String(k || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
+        if (!cleanId) continue;
+        accounts[cleanId] = sanitizeAccountProfile(cleanId, raw, baseQuota);
+      }
+    }
+    if (!Object.keys(accounts).length) {
+      accounts.main = sanitizeAccountProfile('main', { ...baseQuota, name: 'Nick chính', spans: [[0, null]] }, baseQuota);
+    }
+    const activeAccountId = accounts[parsed?.activeAccountId] ? parsed.activeAccountId : Object.keys(accounts)[0];
+    return mirrorActiveAccount({
       lang: parsed?.lang === 'en' ? 'en' : 'vi',
       agentLang: VALID_AGENT_LANGS.has(parsed?.agentLang) ? parsed.agentLang : 'auto',
       theme: normalizeTheme(parsed?.theme),
-      plan,
-      planConfigured: Boolean(parsed?.planConfigured),
       warnPct: clampPct(parsed?.warnPct, 75),
       critPct: clampPct(parsed?.critPct, 90),
-      rolling5hTarget: pickTarget(refTarget, PLAN_PRESETS.pro.target5h),
-      cycleResetAtMs: pickReset(cycleReset),
-      weeklyTarget: pickTarget(wkTarget, PLAN_PRESETS.pro.target7d),
-      weeklyResetAtMs: pickReset(wkReset),
-      cal5h: sanitizeCal(parsed?.cal5h),
-      cal7d: sanitizeCal(parsed?.cal7d),
-      cgpt5hTarget: pickTarget(parsed?.cgpt5hTarget, PLAN_PRESETS[plan]?.cgpt5h || PLAN_PRESETS.pro.cgpt5h),
-      cgptCycleResetAtMs: pickReset(parsed?.cgptCycleResetAtMs),
-      cgptWeeklyTarget: pickTarget(parsed?.cgptWeeklyTarget, PLAN_PRESETS[plan]?.cgpt7d || PLAN_PRESETS.pro.cgpt7d),
-      cgptWeeklyResetAtMs: pickReset(parsed?.cgptWeeklyResetAtMs),
-      cgptCal5h: sanitizeCal(parsed?.cgptCal5h),
-      cgptCal7d: sanitizeCal(parsed?.cgptCal7d),
       bgImage: typeof parsed?.bgImage === 'string' ? parsed.bgImage.slice(0, 500) : '',
       modelLimits:
         parsed?.modelLimits && typeof parsed.modelLimits === 'object'
           ? parsed.modelLimits
           : {},
-    };
+      activeAccountId,
+      accounts,
+    });
   } catch {
-    return { ...DEFAULT_PREFS, modelLimits: {} };
+    return buildDefaultPrefs();
   }
 }
 
-function savePrefs(patch) {
-  const cur = loadPrefs();
-  const nextPlan = VALID_PLANS.has(patch?.plan) ? patch.plan : cur.plan;
-  const preset = patch?.plan && PLAN_PRESETS[patch.plan] ? PLAN_PRESETS[patch.plan] : null;
-  const resolveTarget = (tKey, pKey) => {
-    const val = Number(patch?.[tKey]);
-    if (patch?.[tKey] !== undefined && Number.isFinite(val) && val >= 10_000) return Math.round(val);
-    return preset?.[pKey] ?? cur[tKey];
-  };
-  const resolveReset = (rKey) => {
-    const val = Number(patch?.[rKey]);
-    if (patch?.[rKey] !== undefined && Number.isFinite(val) && val >= 0) return Math.round(val);
-    return cur[rKey];
-  };
-  const resolveCal = (cKey, rKey, pKey) => {
-    if (patch?.[cKey] !== undefined) return sanitizeCal(patch[cKey]);
-    const resetShifted = patch?.[rKey] !== undefined && Math.abs((Number(patch[rKey]) || 0) - cur[rKey]) > 120_000;
-    return (preset?.[pKey] || resetShifted) ? null : cur[cKey];
-  };
-  const next = {
-    lang: patch?.lang === 'en' ? 'en' : patch?.lang === 'vi' ? 'vi' : cur.lang,
-    agentLang: VALID_AGENT_LANGS.has(patch?.agentLang) ? patch.agentLang : cur.agentLang,
-    theme: VALID_THEMES.has(patch?.theme) ? patch.theme : cur.theme,
-    plan: nextPlan,
-    planConfigured:
-      typeof patch?.planConfigured === 'boolean'
-        ? patch.planConfigured
-        : VALID_PLANS.has(patch?.plan)
-          ? true
-          : cur.planConfigured,
-    warnPct: patch?.warnPct !== undefined ? clampPct(patch.warnPct, cur.warnPct) : cur.warnPct,
-    critPct: patch?.critPct !== undefined ? clampPct(patch.critPct, cur.critPct) : cur.critPct,
-    rolling5hTarget: resolveTarget('rolling5hTarget', 'target5h'),
-    cycleResetAtMs: resolveReset('cycleResetAtMs'),
-    weeklyTarget: resolveTarget('weeklyTarget', 'target7d'),
-    weeklyResetAtMs: resolveReset('weeklyResetAtMs'),
-    cal5h: resolveCal('cal5h', 'cycleResetAtMs', 'target5h'),
-    cal7d: resolveCal('cal7d', 'weeklyResetAtMs', 'target7d'),
-    cgpt5hTarget: resolveTarget('cgpt5hTarget', 'cgpt5h'),
-    cgptCycleResetAtMs: resolveReset('cgptCycleResetAtMs'),
-    cgptWeeklyTarget: resolveTarget('cgptWeeklyTarget', 'cgpt7d'),
-    cgptWeeklyResetAtMs: resolveReset('cgptWeeklyResetAtMs'),
-    cgptCal5h: resolveCal('cgptCal5h', 'cgptCycleResetAtMs', 'cgpt5h'),
-    cgptCal7d: resolveCal('cgptCal7d', 'cgptWeeklyResetAtMs', 'cgpt7d'),
-    bgImage:
-      typeof patch?.bgImage === 'string'
-        ? patch.bgImage.trim().slice(0, 500)
-        : cur.bgImage,
-    modelLimits: { ...cur.modelLimits },
-  };
-  if (patch?.resetModel && typeof patch.resetModel === 'string') {
-    delete next.modelLimits[patch.resetModel];
-  }
-  if (patch?.modelLimits && typeof patch.modelLimits === 'object') {
-    for (const [k, v] of Object.entries(patch.modelLimits)) {
-      const n = Number(v);
-      if (k && Number.isFinite(n) && n >= 1000 && n <= 100_000_000) {
-        next.modelLimits[k] = Math.round(n);
-      }
-    }
-  }
+function writePrefsFile(next) {
   const file = prefsFilePath();
   try {
     mkdirSync(dirname(file), { recursive: true });
@@ -290,6 +336,207 @@ function savePrefs(patch) {
     // Ignore if plugin folder is read-only.
   }
   return next;
+}
+
+function savePrefs(patch) {
+  const cur = loadPrefs();
+  const nextAccounts = {};
+  for (const [id, acc] of Object.entries(cur.accounts || {})) {
+    nextAccounts[id] = { ...acc, spans: acc.spans.map((sp) => [...sp]) };
+  }
+  const activeId = nextAccounts[patch?.activeAccountId] ? patch.activeAccountId : cur.activeAccountId;
+  const curAcc = nextAccounts[activeId] || sanitizeAccountProfile(activeId, cur, DEFAULT_PREFS);
+  const nextPlan = VALID_PLANS.has(patch?.plan) ? patch.plan : curAcc.plan;
+  const preset = patch?.plan && PLAN_PRESETS[patch.plan] ? PLAN_PRESETS[patch.plan] : null;
+  const resolveTarget = (tKey, pKey) => {
+    const val = Number(patch?.[tKey]);
+    if (patch?.[tKey] !== undefined && Number.isFinite(val) && val >= 10_000) return Math.round(val);
+    return preset?.[pKey] ?? curAcc[tKey];
+  };
+  const resolveReset = (rKey) => {
+    const val = Number(patch?.[rKey]);
+    if (patch?.[rKey] !== undefined && Number.isFinite(val) && val >= 0) return Math.round(val);
+    return curAcc[rKey];
+  };
+  const resolveCal = (cKey, rKey, pKey) => {
+    if (patch?.[cKey] !== undefined) return sanitizeCal(patch[cKey]);
+    const resetShifted = patch?.[rKey] !== undefined && Math.abs((Number(patch[rKey]) || 0) - curAcc[rKey]) > 120_000;
+    return (preset?.[pKey] || resetShifted) ? null : curAcc[cKey];
+  };
+  nextAccounts[activeId] = {
+    ...curAcc,
+    plan: nextPlan,
+    planConfigured:
+      typeof patch?.planConfigured === 'boolean'
+        ? patch.planConfigured
+        : VALID_PLANS.has(patch?.plan)
+          ? true
+          : curAcc.planConfigured,
+    rolling5hTarget: resolveTarget('rolling5hTarget', 'target5h'),
+    cycleResetAtMs: resolveReset('cycleResetAtMs'),
+    weeklyTarget: resolveTarget('weeklyTarget', 'target7d'),
+    weeklyResetAtMs: resolveReset('weeklyResetAtMs'),
+    cal5h: resolveCal('cal5h', 'cycleResetAtMs', 'target5h'),
+    cal7d: resolveCal('cal7d', 'weeklyResetAtMs', 'target7d'),
+    cgpt5hTarget: resolveTarget('cgpt5hTarget', 'cgpt5h'),
+    cgptCycleResetAtMs: resolveReset('cgptCycleResetAtMs'),
+    cgptWeeklyTarget: resolveTarget('cgptWeeklyTarget', 'cgpt7d'),
+    cgptWeeklyResetAtMs: resolveReset('cgptWeeklyResetAtMs'),
+    cgptCal5h: resolveCal('cgptCal5h', 'cgptCycleResetAtMs', 'cgpt5h'),
+    cgptCal7d: resolveCal('cgptCal7d', 'cgptWeeklyResetAtMs', 'cgpt7d'),
+  };
+  const next = mirrorActiveAccount({
+    lang: patch?.lang === 'en' ? 'en' : patch?.lang === 'vi' ? 'vi' : cur.lang,
+    agentLang: VALID_AGENT_LANGS.has(patch?.agentLang) ? patch.agentLang : cur.agentLang,
+    theme: VALID_THEMES.has(patch?.theme) ? patch.theme : cur.theme,
+    warnPct: patch?.warnPct !== undefined ? clampPct(patch.warnPct, cur.warnPct) : cur.warnPct,
+    critPct: patch?.critPct !== undefined ? clampPct(patch.critPct, cur.critPct) : cur.critPct,
+    bgImage:
+      typeof patch?.bgImage === 'string'
+        ? patch.bgImage.trim().slice(0, 500)
+        : cur.bgImage,
+    modelLimits: { ...cur.modelLimits },
+    activeAccountId: activeId,
+    accounts: nextAccounts,
+  });
+  if (patch?.resetModel && typeof patch.resetModel === 'string') {
+    delete next.modelLimits[patch.resetModel];
+  }
+  if (patch?.modelLimits && typeof patch.modelLimits === 'object') {
+    for (const [k, v] of Object.entries(patch.modelLimits)) {
+      const n = Number(v);
+      if (k && Number.isFinite(n) && n >= 1000 && n <= 100_000_000) {
+        next.modelLimits[k] = Math.round(n);
+      }
+    }
+  }
+  return writePrefsFile(next);
+}
+
+function closeOpenSpansAt(accounts, targetIds, cutMs) {
+  for (const id of targetIds) {
+    const acc = accounts[id];
+    if (!acc) continue;
+    const nextSpans = [];
+    for (const [s, e] of acc.spans || []) {
+      if (e !== null) {
+        nextSpans.push([s, e]);
+      } else if (cutMs > s) {
+        nextSpans.push([s, cutMs]);
+      }
+    }
+    acc.spans = nextSpans;
+  }
+}
+
+function openAccountSpanAt(acc, startMs) {
+  const cleaned = [];
+  for (const [s, e] of acc.spans || []) {
+    if (e === null) continue;
+    if (e <= startMs) {
+      cleaned.push([s, e]);
+    } else if (s < startMs) {
+      cleaned.push([s, startMs]);
+    }
+  }
+  if (cleaned.length && cleaned[cleaned.length - 1][1] === startMs) {
+    cleaned[cleaned.length - 1][1] = null;
+  } else {
+    cleaned.push([startMs, null]);
+  }
+  acc.spans = cleaned;
+}
+
+function handleAccountAction(req) {
+  const action = String(req?.action || '');
+  const cur = loadPrefs();
+  const nextAccounts = {};
+  for (const [id, acc] of Object.entries(cur.accounts || {})) {
+    nextAccounts[id] = { ...acc, spans: acc.spans.map((sp) => [...sp]) };
+  }
+  const now = Date.now();
+  const clampCutMs = (rawMs) => {
+    const n = Number(rawMs);
+    if (!Number.isFinite(n) || n <= 0) return now;
+    return Math.min(now, Math.max(now - 30 * 86400_000, Math.round(n)));
+  };
+
+  if (action === 'switch') {
+    const targetId = String(req?.id || '');
+    if (!nextAccounts[targetId]) return { ok: false, prefs: cur };
+    if (targetId === cur.activeAccountId && req?.cutFromMs === undefined) {
+      return { ok: true, prefs: cur };
+    }
+    const cutMs = clampCutMs(req?.cutFromMs);
+    const others = Object.keys(nextAccounts).filter((id) => id !== targetId);
+    closeOpenSpansAt(nextAccounts, others, cutMs);
+    openAccountSpanAt(nextAccounts[targetId], cutMs);
+    const next = mirrorActiveAccount({ ...cur, activeAccountId: targetId, accounts: nextAccounts });
+    return { ok: true, prefs: writePrefsFile(next) };
+  }
+
+  if (action === 'create') {
+    const count = Object.keys(nextAccounts).length;
+    if (count >= 12) return { ok: false, error: 'max_accounts', prefs: cur };
+    const nameRaw = typeof req?.name === 'string' ? req.name.trim().slice(0, 32) : '';
+    const name = nameRaw || `Nick ${count + 1}`;
+    let newId = `acc_${count + 1}`;
+    while (nextAccounts[newId]) newId = `acc_${Math.random().toString(36).slice(2, 7)}`;
+    const plan = VALID_PLANS.has(req?.plan) ? req.plan : cur.plan;
+    const pPreset = PLAN_PRESETS[plan] || PLAN_PRESETS.pro;
+    const cutMs = clampCutMs(req?.cutFromMs);
+    closeOpenSpansAt(nextAccounts, Object.keys(nextAccounts), cutMs);
+    nextAccounts[newId] = sanitizeAccountProfile(newId, {
+      name,
+      plan,
+      planConfigured: true,
+      rolling5hTarget: pPreset.target5h,
+      weeklyTarget: pPreset.target7d,
+      cgpt5hTarget: pPreset.cgpt5h,
+      cgptWeeklyTarget: pPreset.cgpt7d,
+      spans: [[cutMs, null]],
+    });
+    const next = mirrorActiveAccount({ ...cur, activeAccountId: newId, accounts: nextAccounts });
+    return { ok: true, id: newId, prefs: writePrefsFile(next) };
+  }
+
+  if (action === 'rename') {
+    const id = String(req?.id || cur.activeAccountId);
+    const nameRaw = typeof req?.name === 'string' ? req.name.trim().slice(0, 32) : '';
+    if (!nextAccounts[id] || !nameRaw) return { ok: false, prefs: cur };
+    nextAccounts[id].name = nameRaw;
+    const next = mirrorActiveAccount({ ...cur, accounts: nextAccounts });
+    return { ok: true, prefs: writePrefsFile(next) };
+  }
+
+  if (action === 'setStart') {
+    const id = String(req?.id || cur.activeAccountId);
+    const acc = nextAccounts[id];
+    const startMs = clampCutMs(req?.startMs);
+    if (!acc) return { ok: false, prefs: cur };
+    const prevSpanOwner = Object.keys(nextAccounts).filter((k) => k !== id);
+    closeOpenSpansAt(nextAccounts, prevSpanOwner, startMs);
+    const past = (acc.spans || []).filter(([, e]) => e !== null && e < startMs);
+    acc.spans = [...past, [startMs, null]];
+    const next = mirrorActiveAccount({ ...cur, activeAccountId: id, accounts: nextAccounts });
+    return { ok: true, prefs: writePrefsFile(next) };
+  }
+
+  if (action === 'delete') {
+    const id = String(req?.id || '');
+    const keys = Object.keys(nextAccounts);
+    if (!nextAccounts[id] || keys.length <= 1) return { ok: false, prefs: cur };
+    delete nextAccounts[id];
+    let nextActive = cur.activeAccountId;
+    if (nextActive === id) {
+      nextActive = Object.keys(nextAccounts)[0];
+      openAccountSpanAt(nextAccounts[nextActive], now);
+    }
+    const next = mirrorActiveAccount({ ...cur, activeAccountId: nextActive, accounts: nextAccounts });
+    return { ok: true, prefs: writePrefsFile(next) };
+  }
+
+  return { ok: false, prefs: cur };
 }
 
 function clampPct(val, fallback) {
@@ -549,9 +796,10 @@ function computeChatMetrics(parsed, prefs) {
 
 function resolveReadOnlyCutoff(spec, prefs, now) {
   const storedReset = Number(prefs?.[spec.resetKey]) || 0;
+  const spans = activeAccountSpans(prefs);
   if (storedReset > now) return storedReset - spec.windowMs;
   if (storedReset > 0) {
-    const times = collectStepTimestampsSince(storedReset, now, spec.family);
+    const times = collectStepTimestampsSince(storedReset, now, spec.family, spans);
     let cursor = storedReset;
     let awaiting = true;
     let newEnd = 0;
@@ -573,8 +821,10 @@ function summarizeChatQuota(parsed, modelId, prefs, now = Date.now()) {
   const fam = modelFamilyOf(modelId);
   const spec5 = poolSpec('5h', fam);
   const spec7 = poolSpec('7d', fam);
-  const cached5 = windowCache.get(`5h:${fam}`)?.payload;
-  const cached7 = windowCache.get(`7d:${fam}`)?.payload;
+  const accId = prefs?.activeAccountId || 'main';
+  const spans = activeAccountSpans(prefs);
+  const cached5 = windowCache.get(`5h:${fam}:${accId}`)?.payload;
+  const cached7 = windowCache.get(`7d:${fam}:${accId}`)?.payload;
   const cutoff5h = cached5 && (!cached5.isSyncedCycle || cached5.windowEndMs > now)
     ? cached5.cutoffMs
     : resolveReadOnlyCutoff(spec5, prefs, now);
@@ -590,8 +840,9 @@ function summarizeChatQuota(parsed, modelId, prefs, now = Date.now()) {
   for (const s of parsed.steps || []) {
     if (modelFamilyOf(s.model) !== fam) continue;
     const eff = s.inputTokens + s.outputTokens;
-    effAll += eff;
     const ms = Date.parse(s.createdAt);
+    if (Number.isFinite(ms) && !stepOwnedBySpans(ms, spans)) continue;
+    effAll += eff;
     if (!Number.isFinite(ms) || ms > maxMs) continue;
     if (ms >= cutoff5h) {
       eff5h += eff;
@@ -831,7 +1082,7 @@ function modelFamilyOf(model) {
   return 'gemini';
 }
 
-function collectStepTimestampsSince(sinceMs, now, family = 'gemini') {
+function collectStepTimestampsSince(sinceMs, now, family = 'gemini', spans = null) {
   const times = [];
   const seen = new Set();
   for (const appData of findAppDataDirs()) {
@@ -847,7 +1098,7 @@ function collectStepTimestampsSince(sinceMs, now, family = 'gemini') {
       for (const s of parsed.steps) {
         if (family && modelFamilyOf(s.model) !== family) continue;
         const ms = Date.parse(s.createdAt);
-        if (Number.isFinite(ms) && ms >= sinceMs && ms <= now + 60_000) {
+        if (Number.isFinite(ms) && ms >= sinceMs && ms <= now + 60_000 && stepOwnedBySpans(ms, spans)) {
           times.push(ms);
         }
       }
@@ -857,7 +1108,7 @@ function collectStepTimestampsSince(sinceMs, now, family = 'gemini') {
   return times;
 }
 
-function summarizeWindowRange(cutoffMs, windowEndMs, now, family = 'gemini') {
+function summarizeWindowRange(cutoffMs, windowEndMs, now, family = 'gemini', spans = null) {
   const targetFam = normFamily(family);
   let requests = 0;
   let uncachedInput = 0;
@@ -882,7 +1133,7 @@ function summarizeWindowRange(cutoffMs, windowEndMs, now, family = 'gemini') {
       for (const s of parsed.steps) {
         if (modelFamilyOf(s.model) !== targetFam) continue;
         const ms = Date.parse(s.createdAt);
-        if (!Number.isFinite(ms) || ms < cutoffMs || ms > maxMs) continue;
+        if (!Number.isFinite(ms) || ms < cutoffMs || ms > maxMs || !stepOwnedBySpans(ms, spans)) continue;
         requests += 1;
         uncachedInput += s.inputTokens;
         cacheRead += s.cacheReadTokens;
@@ -925,11 +1176,14 @@ function summarizeWindowRange(cutoffMs, windowEndMs, now, family = 'gemini') {
   };
 }
 
-function recordCycleHistory(kind, cutoffMs, endMs, prefs, reason = 'auto_reset', now = Date.now(), family = 'gemini') {
+function recordCycleHistory(kind, cutoffMs, endMs, prefs, reason = 'auto_reset', now = Date.now(), family = 'gemini', spans = null) {
   const spec = poolSpec(kind, family);
   const normKind = spec.kind;
   const normFam = spec.family;
-  const g = summarizeWindowRange(cutoffMs, endMs, now, normFam);
+  const accId = prefs?.activeAccountId || 'main';
+  const accProfile = activeAccountProfile(prefs);
+  const ownSpans = spans ?? accProfile?.spans ?? null;
+  const g = summarizeWindowRange(cutoffMs, endMs, now, normFam, ownSpans);
   if (g.requests === 0 && reason !== 'manual_snapshot') {
     return null;
   }
@@ -937,7 +1191,7 @@ function recordCycleHistory(kind, cutoffMs, endMs, prefs, reason = 'auto_reset',
   const existing = loadHistory();
   if (
     reason !== 'manual_snapshot' &&
-    existing.some((h) => h.kind === normKind && (h.family || 'gemini') === normFam && h.reason !== 'manual_snapshot' && Math.abs((h.endMs || 0) - endMs) < 60_000)
+    existing.some((h) => h.kind === normKind && (h.family || 'gemini') === normFam && (h.accountId || 'main') === accId && h.reason !== 'manual_snapshot' && Math.abs((h.endMs || 0) - endMs) < 60_000)
   ) {
     return null;
   }
@@ -962,6 +1216,8 @@ function recordCycleHistory(kind, cutoffMs, endMs, prefs, reason = 'auto_reset',
     id: `${normKind}-${normFam}-${Math.round(now)}-${Math.random().toString(36).slice(2, 6)}`,
     kind: normKind,
     family: normFam,
+    accountId: accId,
+    accountName: accProfile?.name || 'Nick chính',
     plan: prefs?.plan || 'pro',
     reason,
     savedAt: now,
@@ -1011,10 +1267,11 @@ function resolveWindowBounds(kind, spec, prefs, now) {
 
   // Previous cycle expired (now >= storedResetAt).
   // Archive the completed cycle into quota-history.json before rolling.
-  recordCycleHistory(kind, storedResetAt - spec.windowMs, storedResetAt, prefs, 'auto_reset', now, spec.family);
+  const spans = activeAccountSpans(prefs);
+  recordCycleHistory(kind, storedResetAt - spec.windowMs, storedResetAt, prefs, 'auto_reset', now, spec.family, spans);
 
-  // Antigravity starts the next fixed cycle on the FIRST request after reset.
-  const times = collectStepTimestampsSince(storedResetAt, now, spec.family);
+  // Antigravity starts the next fixed cycle on the FIRST request after reset (owned by this account).
+  const times = collectStepTimestampsSince(storedResetAt, now, spec.family, spans);
   let cursor = storedResetAt;
   let newEnd = 0;
   let awaiting = true;
@@ -1049,9 +1306,11 @@ function buildWindowPayload(kind, activeConv, family = 'gemini') {
   const spec = poolSpec(kind, family);
   const normKind = spec.kind;
   const normFam = spec.family;
-  const cacheKey = `${normKind}:${normFam}`;
   const now = Date.now();
   let prefs = loadPrefs();
+  const accId = prefs.activeAccountId || 'main';
+  const spans = activeAccountSpans(prefs);
+  const cacheKey = `${normKind}:${normFam}:${accId}`;
   const brainSig = computeBrainSignature();
   const cached = windowCache.get(cacheKey);
   if (
@@ -1124,7 +1383,7 @@ function buildWindowPayload(kind, activeConv, family = 'gemini') {
 
       for (const s of parsed.steps) {
         const ms = Date.parse(s.createdAt);
-        if (!Number.isFinite(ms) || ms < cutoff || ms > now + 60_000) continue;
+        if (!Number.isFinite(ms) || ms < cutoff || ms > now + 60_000 || !stepOwnedBySpans(ms, spans)) continue;
 
         const famKey = modelFamilyOf(s.model);
         const fam = families[famKey];
@@ -1258,6 +1517,16 @@ function buildWindowPayload(kind, activeConv, family = 'gemini') {
       label: PLAN_PRESETS[prefs.plan]?.label || 'Google AI Pro',
       presets: PLAN_PRESETS,
     },
+    account: {
+      id: accId,
+      name: prefs.accounts?.[accId]?.name || 'Nick chính',
+      list: Object.values(prefs.accounts || {}).map((a) => ({
+        id: a.id,
+        name: a.name,
+        plan: a.plan,
+        activeSinceMs: a.spans?.[a.spans.length - 1]?.[0] ?? 0,
+      })),
+    },
     reference: {
       targetTokens: refTarget,
       pct: refPct,
@@ -1303,6 +1572,7 @@ function buildMiniPayload(requestedConv) {
     uiStamp: w5.uiStamp,
     bootId: w5.bootId,
     prefs: w5.prefs,
+    account: w5.account,
     activeChat: w5.activeChat,
     activeFamily,
     q5h: miniSlotFromWindow(w5),
@@ -1317,6 +1587,14 @@ function readStatic(file) {
 }
 
 function handlePrefsQuery(data) {
+  if (data.account) {
+    try {
+      const req = JSON.parse(data.account);
+      return handleAccountAction(req);
+    } catch {
+      return { ok: false, prefs: loadPrefs() };
+    }
+  }
   if (data.calibrate) {
     try {
       const req = JSON.parse(data.calibrate);

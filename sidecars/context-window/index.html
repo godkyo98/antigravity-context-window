@@ -80,12 +80,15 @@
       <div id="conv-meta" class="conv-meta">
         <span id="model-badge" class="model-badge">—</span>
         <span id="conv-id-chip" class="mono-chip hidden" title="Conversation ID"></span>
+        <button id="account-chip" type="button" class="account-chip" title="Quản lý & chuyển tài khoản quota">Nick chính</button>
         <span id="plan-badge" class="plan-badge" title="Mốc tham chiếu gói tài khoản (đặt trong Cài đặt)">Google AI Pro</span>
         <div class="view-switcher" role="tablist" aria-label="Scope">
           <button type="button" role="tab" id="view-tab-5h" class="view-tab active" aria-selected="true" data-i18n="view5h">Hạn mức 5h</button>
           <button type="button" role="tab" id="view-tab-7d" class="view-tab" aria-selected="false" data-i18n="view7d">Hạn mức tuần</button>
         </div>
       </div>
+
+      <div id="account-bar" class="account-bar hidden" aria-label="Account Switcher"></div>
     </header>
 
     <main id="content" class="content">
@@ -253,6 +256,27 @@
         <div class="settings-body">
           <!-- Tab 1: Quota Pool & Reset Sync -->
           <div id="settings-pane-quota" class="settings-pane">
+            <!-- Account Profiles -->
+            <div id="settings-accounts" class="settings-scope settings-group">
+              <div class="settings-row">
+                <span class="settings-label" data-i18n="accSectionLabel">Tài khoản quota (tách riêng lịch sử &amp; hạn mức giữa các nick):</span>
+                <div id="account-list" class="preset-group"></div>
+                <div class="custom-limit-row">
+                  <input id="acc-new-name" type="text" maxlength="28" placeholder="Nick 2..." data-i18n-placeholder="accNewPlaceholder">
+                  <select id="acc-cut-mode" title="Thời điểm bắt đầu tính cho nick mới">
+                    <option value="now" data-i18n="accCutNow">Từ bây giờ</option>
+                    <option value="5h_start" data-i18n="accCut5h">Từ đầu phiên 5h</option>
+                  </select>
+                  <button id="acc-add-btn" type="button" class="small-btn" data-i18n="accAddBtn">+ Thêm</button>
+                </div>
+                <div class="custom-limit-row">
+                  <input id="acc-rename-input" type="text" maxlength="28" placeholder="Tên nick đang chọn...">
+                  <button id="acc-rename-btn" type="button" class="ghost-btn small-btn" data-i18n="accRenameBtn">Đổi tên</button>
+                  <button id="acc-delete-btn" type="button" class="ghost-btn small-btn hidden" data-i18n="clearBtn">Xóa</button>
+                </div>
+              </div>
+            </div>
+
             <div id="settings-pool-banner" class="settings-pool-banner"></div>
 
             <!-- Settings for 5h Rolling -->
