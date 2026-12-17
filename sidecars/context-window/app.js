@@ -106,7 +106,7 @@
       onboardTitle: 'Chọn gói tài khoản Antigravity',
       onboardDesc: 'Chọn đúng gói trong mục Models & Usage để đặt sẵn mốc 5h & Tuần. Vào trong rồi bạn có thể đồng bộ hoặc chỉnh lại bất cứ lúc nào.',
       planTagFree: '1× Cơ bản',
-      planFreeLimits: '5h: 2.5M · Tuần: 10M',
+      planFreeLimits: 'Tuần: 10M · Không 5h',
       planTagPlus: '2× Free',
       planPlusLimits: '5h: 5M · Tuần: 20M',
       planTagPro: '4× Free',
@@ -117,6 +117,8 @@
       cycleShareLabel: 'chu kỳ',
       chatQuota5hTip: (pct, prefix, tok, limit, req, w7pct, allTok) =>
         `Cuộc chat này tiêu thụ ${pct}% hạn mức ${prefix} (${tok} / ${limit} · ${req} req) · Tuần: ${w7pct}% · Tổng toàn chat: ${allTok}`,
+      chatQuota7dTip: (pct, prefix, tok, limit, req, allTok) =>
+        `Cuộc chat này tiêu thụ ${pct}% hạn mức ${prefix} (${tok} / ${limit} · ${req} req) · Tổng toàn chat: ${allTok}`,
       convQuotaTip: (pct, kindUnit, tok, target, sharePct) =>
         `Cuộc chat này dùng ${pct}% hạn mức ${kindUnit} (${tok} / ${target}) · Chiếm ${sharePct}% tổng lượt dùng chu kỳ này`,
       accSectionLabel: 'Tài khoản quota (tách riêng chu kỳ & token theo từng nick):',
@@ -226,7 +228,7 @@
       onboardTitle: 'Choose your Antigravity Plan',
       onboardDesc: 'Select the plan shown in Models & Usage to prefill 5h & Weekly limits. Once inside, you can sync or calibrate anytime.',
       planTagFree: '1× Free',
-      planFreeLimits: '5h: 2.5M · Weekly: 10M',
+      planFreeLimits: 'Weekly: 10M · No 5h limit',
       planTagPlus: '2× Free',
       planPlusLimits: '5h: 5M · Weekly: 20M',
       planTagPro: '4× Free',
@@ -237,6 +239,8 @@
       cycleShareLabel: 'of cycle',
       chatQuota5hTip: (pct, prefix, tok, limit, req, w7pct, allTok) =>
         `This chat consumed ${pct}% of ${prefix} limit (${tok} / ${limit} · ${req} req) · Weekly: ${w7pct}% · All-time chat: ${allTok}`,
+      chatQuota7dTip: (pct, prefix, tok, limit, req, allTok) =>
+        `This chat consumed ${pct}% of ${prefix} limit (${tok} / ${limit} · ${req} req) · All-time chat: ${allTok}`,
       convQuotaTip: (pct, kindUnit, tok, target, sharePct) =>
         `This chat consumed ${pct}% of ${kindUnit} limit (${tok} / ${target}) · ${sharePct}% share of current cycle`,
       accSectionLabel: 'Quota Accounts (isolate cycles & tokens per account):',
@@ -263,6 +267,15 @@
         return '5h';
       }
     })(),
+    preferredScope: (() => {
+      try {
+        const s = sessionStorage.getItem('cw_view_scope');
+        return s === '7d' ? '7d' : '5h';
+      } catch {
+        return '5h';
+      }
+    })(),
+    planHas5h: true,
     family: (() => {
       try {
         const f = sessionStorage.getItem('cw_view_family');
@@ -465,6 +478,7 @@
       $('mini-bar-fresh').style.width = `${freshW.toFixed(2)}%`;
     }
 
+    const has5h = data?.has5h !== false && data?.prefs?.plan !== 'free';
     const fam = data?.activeFamily === 'claude_gpt' ? 'claude_gpt' : 'gemini';
     const slot5 = fam === 'claude_gpt' ? (data?.c5h || data?.q5h) : data?.q5h;
     const slot7 = fam === 'claude_gpt' ? (data?.c7d || data?.q7d) : data?.q7d;
@@ -474,15 +488,23 @@
     if (l7) l7.textContent = fam === 'claude_gpt' ? 'C·7d' : '7d';
     const i5 = $('mini-5h-item');
     const i7 = $('mini-7d-item');
-    if (i5) {
+    const sepEl = document.querySelector('.mini-q-sep');
+    if (i5) i5.classList.toggle('hidden', !has5h);
+    if (sepEl) sepEl.classList.toggle('hidden', !has5h);
+    const accPrefix = data?.account?.list?.length > 1 ? `[${data.account.name}] ` : '';
+    if (i5 && has5h) {
       const chatQTip = chat?.quota
         ? ` · Chat: ${chat.quota.pct5h}% (${fmtCompact(chat.quota.eff5h)})`
         : '';
-      const accPrefix = data?.account?.list?.length > 1 ? `[${data.account.name}] ` : '';
       i5.title = `${accPrefix}${fam === 'claude_gpt' ? 'Claude / GPT 5h Quota' : 'Gemini 5h Quota'}${chatQTip}`;
     }
-    if (i7) i7.title = fam === 'claude_gpt' ? 'Claude / GPT Weekly Quota' : 'Gemini Weekly Quota';
-    if (slot5) renderMiniQuotaSlot('5h', slot5, warnPct, critPct, state.lang);
+    if (i7) {
+      const chat7Tip = !has5h && chat?.quota
+        ? ` · Chat: ${chat.quota.pct7d}% (${fmtCompact(chat.quota.eff7d)})`
+        : '';
+      i7.title = `${accPrefix}${fam === 'claude_gpt' ? 'Claude / GPT Weekly Quota' : 'Gemini Weekly Quota'}${chat7Tip}`;
+    }
+    if (has5h && slot5) renderMiniQuotaSlot('5h', slot5, warnPct, critPct, state.lang);
     if (slot7) renderMiniQuotaSlot('7d', slot7, warnPct, critPct, state.lang);
   }
 
@@ -570,21 +592,32 @@
     if (q5hEl) {
       const q = activeChat?.quota;
       if (q) {
-        const prefix = q.family === 'claude_gpt' ? 'C·5h' : '5h';
-        const qPct = Number(q.pct5h) || 0;
+        const qHas5h = q.has5h !== false && prefs?.plan !== 'free';
+        const isCgpt = q.family === 'claude_gpt';
+        const prefix = qHas5h ? (isCgpt ? 'C·5h' : '5h') : (isCgpt ? 'C·7d' : '7d');
+        const qPct = Number(qHas5h ? q.pct5h : q.pct7d) || 0;
         const qLvl = qPct >= 50 ? 'crit' : qPct >= 25 ? 'warn' : '';
         q5hEl.className = `strip-q5h ${qLvl}`;
         q5hEl.textContent = `${prefix} ${qPct.toFixed(1)}%`;
         q5hEl.dataset.family = q.family;
-        q5hEl.title = t.chatQuota5hTip(
-          qPct.toFixed(1),
-          prefix,
-          fmtCompact(q.eff5h),
-          fmtCompact(q.target5h),
-          q.req5h || 0,
-          (Number(q.pct7d) || 0).toFixed(1),
-          fmtCompact(q.effAll || q.eff5h),
-        );
+        q5hEl.title = qHas5h
+          ? t.chatQuota5hTip(
+            qPct.toFixed(1),
+            prefix,
+            fmtCompact(q.eff5h),
+            fmtCompact(q.target5h),
+            q.req5h || 0,
+            (Number(q.pct7d) || 0).toFixed(1),
+            fmtCompact(q.effAll || q.eff5h),
+          )
+          : t.chatQuota7dTip(
+            qPct.toFixed(1),
+            prefix,
+            fmtCompact(q.eff7d),
+            fmtCompact(q.target7d),
+            q.req7d || 0,
+            fmtCompact(q.effAll || q.eff7d),
+          );
         q5hEl.classList.remove('hidden');
       } else {
         q5hEl.classList.add('hidden');
@@ -645,6 +678,18 @@
       document.querySelectorAll('#plan-presets .preset-btn').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.plan === plan.id);
       });
+      const has5h = plan.has5h !== false;
+      const prevHas5h = state.planHas5h;
+      state.planHas5h = has5h;
+      $('view-tab-5h')?.classList.toggle('hidden', !has5h);
+      if (!has5h && state.viewScope !== '7d') {
+        switchViewScope('7d', { preservePreferred: true });
+        return;
+      }
+      if (has5h && !prevHas5h && state.preferredScope === '5h' && state.viewScope !== '5h') {
+        switchViewScope('5h', { preservePreferred: true });
+        return;
+      }
     }
 
     $('r5-effective').textContent = fmtCompact(totals.effectiveTokens);
@@ -1052,9 +1097,15 @@
     switchSettingsTab(state.settingsTab);
   }
 
-  function switchViewScope(scope) {
-    state.viewScope = scope === '7d' ? '7d' : '5h';
-    try { sessionStorage.setItem('cw_view_scope', state.viewScope); } catch {}
+  function switchViewScope(scope, opts = {}) {
+    const has5h = state.planHas5h !== false;
+    const nextScope = !has5h ? '7d' : (scope === '7d' ? '7d' : '5h');
+    if (!opts.preservePreferred && (has5h || scope === '7d')) {
+      state.preferredScope = nextScope;
+      try { sessionStorage.setItem('cw_view_scope', state.preferredScope); } catch {}
+    }
+    state.viewScope = nextScope;
+    $('view-tab-5h').classList.toggle('hidden', !has5h);
     $('view-tab-5h').classList.toggle('active', state.viewScope === '5h');
     $('view-tab-7d').classList.toggle('active', state.viewScope === '7d');
     $('view-tab-5h').setAttribute('aria-selected', String(state.viewScope === '5h'));
@@ -1182,7 +1233,7 @@
     state.family = fam;
     try { sessionStorage.setItem('cw_view_family', state.family); } catch {}
     switchBreakdownTab('convs');
-    switchViewScope('5h');
+    switchViewScope(state.planHas5h === false ? '7d' : '5h');
   });
   $('pool-tab-gemini')?.addEventListener('click', () => switchPoolFamily('gemini'));
   $('pool-tab-cgpt')?.addEventListener('click', () => switchPoolFamily('claude_gpt'));

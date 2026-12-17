@@ -122,10 +122,10 @@ function saveHistory(list) {
 }
 
 const PLAN_PRESETS = {
-  free: { label: 'Free', target5h: 2_500_000, target7d: 10_000_000, cgpt5h: 250_000, cgpt7d: 500_000 },
-  plus: { label: 'Google AI Plus', target5h: 5_000_000, target7d: 20_000_000, cgpt5h: 500_000, cgpt7d: 1_000_000 },
-  pro: { label: 'Google AI Pro', target5h: 10_000_000, target7d: 40_000_000, cgpt5h: 750_000, cgpt7d: 1_750_000 },
-  ultra: { label: 'Google AI Ultra', target5h: 50_000_000, target7d: 200_000_000, cgpt5h: 3_500_000, cgpt7d: 8_750_000 },
+  free: { label: 'Free', has5h: false, target5h: 10_000_000, target7d: 10_000_000, cgpt5h: 500_000, cgpt7d: 500_000 },
+  plus: { label: 'Google AI Plus', has5h: true, target5h: 5_000_000, target7d: 20_000_000, cgpt5h: 500_000, cgpt7d: 1_000_000 },
+  pro: { label: 'Google AI Pro', has5h: true, target5h: 10_000_000, target7d: 40_000_000, cgpt5h: 750_000, cgpt7d: 1_750_000 },
+  ultra: { label: 'Google AI Ultra', has5h: true, target5h: 50_000_000, target7d: 200_000_000, cgpt5h: 3_500_000, cgpt7d: 8_750_000 },
 };
 
 const DEFAULT_PREFS = {
@@ -835,6 +835,7 @@ function summarizeChatQuota(parsed, modelId, prefs, now = Date.now()) {
   let eff5h = 0;
   let req5h = 0;
   let eff7d = 0;
+  let req7d = 0;
   let effAll = 0;
   const maxMs = now + 60_000;
   for (const s of parsed.steps || []) {
@@ -850,9 +851,11 @@ function summarizeChatQuota(parsed, modelId, prefs, now = Date.now()) {
     }
     if (ms >= cutoff7d) {
       eff7d += eff;
+      req7d += 1;
     }
   }
 
+  const has5h = PLAN_PRESETS[prefs?.plan]?.has5h !== false;
   const target5h = Number(prefs?.[spec5.targetKey]) || spec5.defaultTarget;
   const target7d = Number(prefs?.[spec7.targetKey]) || spec7.defaultTarget;
   const pct5h = target5h > 0 ? Math.round((eff5h / target5h) * 1000) / 10 : 0;
@@ -860,11 +863,13 @@ function summarizeChatQuota(parsed, modelId, prefs, now = Date.now()) {
   const pctAllOn5h = target5h > 0 ? Math.round((effAll / target5h) * 1000) / 10 : 0;
   return {
     family: fam,
+    has5h,
     eff5h,
     req5h,
     target5h,
     pct5h,
     eff7d,
+    req7d,
     target7d,
     pct7d,
     effAll,
@@ -1515,6 +1520,7 @@ function buildWindowPayload(kind, activeConv, family = 'gemini') {
     plan: {
       id: prefs.plan,
       label: PLAN_PRESETS[prefs.plan]?.label || 'Google AI Pro',
+      has5h: PLAN_PRESETS[prefs.plan]?.has5h !== false,
       presets: PLAN_PRESETS,
     },
     account: {
@@ -1572,6 +1578,8 @@ function buildMiniPayload(requestedConv) {
     uiStamp: w5.uiStamp,
     bootId: w5.bootId,
     prefs: w5.prefs,
+    plan: w5.plan,
+    has5h: w5.plan?.has5h !== false,
     account: w5.account,
     activeChat: w5.activeChat,
     activeFamily,
@@ -1626,8 +1634,10 @@ function handlePrefsQuery(data) {
           method = 'delta';
         }
       }
+      const accStartMs = activeAccountProfile(curPrefs)?.spans?.[0]?.[0] ?? 0;
+      const isFullCycle = accStartMs <= snap.cutoffMs;
       const usedPctNow = 100 - leftPct;
-      if (!estimatedTarget && curTokens >= 100_000 && usedPctNow >= 8) {
+      if (!estimatedTarget && isFullCycle && curTokens >= 100_000 && usedPctNow >= 8) {
         const candidate = Math.round(curTokens / (usedPctNow / 100));
         if (candidate >= saneMin && candidate <= saneMax) {
           estimatedTarget = candidate;
