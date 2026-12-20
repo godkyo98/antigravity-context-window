@@ -122,10 +122,10 @@ function saveHistory(list) {
 }
 
 const PLAN_PRESETS = {
-  free: { label: 'Free', has5h: false, target5h: 10_000_000, target7d: 10_000_000, cgpt5h: 500_000, cgpt7d: 500_000 },
-  plus: { label: 'Google AI Plus', has5h: true, target5h: 5_000_000, target7d: 20_000_000, cgpt5h: 500_000, cgpt7d: 1_000_000 },
-  pro: { label: 'Google AI Pro', has5h: true, target5h: 10_000_000, target7d: 40_000_000, cgpt5h: 750_000, cgpt7d: 1_750_000 },
-  ultra: { label: 'Google AI Ultra', has5h: true, target5h: 50_000_000, target7d: 200_000_000, cgpt5h: 3_500_000, cgpt7d: 8_750_000 },
+  free: { label: 'Free', has5h: false, hasClaudeGpt: false, target5h: 1_000_000, target7d: 1_000_000, cgpt5h: 0, cgpt7d: 0 },
+  plus: { label: 'Google AI Plus', has5h: true, hasClaudeGpt: true, target5h: 5_000_000, target7d: 20_000_000, cgpt5h: 500_000, cgpt7d: 1_000_000 },
+  pro: { label: 'Google AI Pro', has5h: true, hasClaudeGpt: true, target5h: 10_000_000, target7d: 40_000_000, cgpt5h: 750_000, cgpt7d: 1_750_000 },
+  ultra: { label: 'Google AI Ultra', has5h: true, hasClaudeGpt: true, target5h: 50_000_000, target7d: 200_000_000, cgpt5h: 3_500_000, cgpt7d: 8_750_000 },
 };
 
 const DEFAULT_PREFS = {
@@ -856,6 +856,7 @@ function summarizeChatQuota(parsed, modelId, prefs, now = Date.now()) {
   }
 
   const has5h = PLAN_PRESETS[prefs?.plan]?.has5h !== false;
+  const hasClaudeGpt = PLAN_PRESETS[prefs?.plan]?.hasClaudeGpt !== false;
   const target5h = Number(prefs?.[spec5.targetKey]) || spec5.defaultTarget;
   const target7d = Number(prefs?.[spec7.targetKey]) || spec7.defaultTarget;
   const pct5h = target5h > 0 ? Math.round((eff5h / target5h) * 1000) / 10 : 0;
@@ -864,6 +865,7 @@ function summarizeChatQuota(parsed, modelId, prefs, now = Date.now()) {
   return {
     family: fam,
     has5h,
+    hasClaudeGpt,
     eff5h,
     req5h,
     target5h,
@@ -1521,6 +1523,7 @@ function buildWindowPayload(kind, activeConv, family = 'gemini') {
       id: prefs.plan,
       label: PLAN_PRESETS[prefs.plan]?.label || 'Google AI Pro',
       has5h: PLAN_PRESETS[prefs.plan]?.has5h !== false,
+      hasClaudeGpt: PLAN_PRESETS[prefs.plan]?.hasClaudeGpt !== false,
       presets: PLAN_PRESETS,
     },
     account: {
@@ -1573,13 +1576,16 @@ function buildMiniPayload(requestedConv) {
   const w7 = buildWindowPayload('7d', requestedConv, 'gemini');
   const c5 = buildWindowPayload('5h', requestedConv, 'claude_gpt');
   const c7 = buildWindowPayload('7d', requestedConv, 'claude_gpt');
-  const activeFamily = w5.activeChat?.model?.id ? modelFamilyOf(w5.activeChat.model.id) : 'gemini';
+  const hasClaudeGpt = w5.plan?.hasClaudeGpt !== false;
+  const rawFam = w5.activeChat?.model?.id ? modelFamilyOf(w5.activeChat.model.id) : 'gemini';
+  const activeFamily = hasClaudeGpt ? rawFam : 'gemini';
   return {
     uiStamp: w5.uiStamp,
     bootId: w5.bootId,
     prefs: w5.prefs,
     plan: w5.plan,
     has5h: w5.plan?.has5h !== false,
+    hasClaudeGpt,
     account: w5.account,
     activeChat: w5.activeChat,
     activeFamily,

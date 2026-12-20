@@ -26,16 +26,16 @@ Then open **Customizations → Plugins** in Antigravity, ensure **Context Window
 ## Notes on Plans & Calibration
 Antigravity does not expose a local API for server-side account quota percentages. On first launch (or anytime in **Settings (`⚙`)**), select the plan matching your **Models & Usage** page to prefill estimated reference targets in effective tokens (`uncached input + output`):
 
-| Plan | Gemini 5h | Gemini 7d | Claude/GPT 5h | Claude/GPT 7d |
-| --- | ---: | ---: | ---: | ---: |
-| **Free** | `— (No 5h limit)` | `10M` | `— (No 5h limit)` | `500K` |
-| **Google AI Plus** | `5M` | `20M` | `500K` | `1M` |
-| **Google AI Pro** | `10M` | `40M` | `750K` | `1.75M` |
-| **Google AI Ultra** | `50M` | `200M` | `3.5M` | `8.75M` |
+| Plan | Gemini 5h | Gemini 7d | Claude/GPT 5h | Claude/GPT 7d | Notes |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **Free** | `— (No 5h limit)` | `~1M` | `—` | `— (Not available)` | Empirical (`~750K–970K` / week on `Gemini 4 Hydrogen High`) |
+| **Google AI Plus** | `5M` | `20M` | `500K` | `1M` | Estimated |
+| **Google AI Pro** | `10M` | `40M` | `750K` | `1.75M` | Measured Gemini `~38.1M` / week; Claude/GPT estimated |
+| **Google AI Ultra** | `50M` | `200M` | `3.5M` | `8.75M` | Estimated (`5× Pro`) |
 
 For higher accuracy on your account and model mix:
 1. Choose your plan on the welcome screen (or switch plans anytime under **Settings (`⚙`) → Quota**).
-2. Pick **Gemini** or **Claude / GPT** on the quota hero switcher, and choose **5h Limit** or **Weekly Limit**.
+2. Pick **Gemini** or **Claude / GPT** on the quota hero switcher, and choose **5h Limit** or **Weekly Limit** (**Free** accounts automatically hide `5h Limit` and `Claude / GPT` because Free only includes the Weekly Gemini pool).
 3. Open **Settings (`⚙`)** to enter **"Resets in"** from Antigravity's **Usage** popup (the `5h` timer auto-renews on your first prompt after expiry — **Free** accounts use Weekly-only mode automatically; **Weekly** also includes a **"Reset at"** time backfill if the weekly quota resets early).
 4. Enter your current **`% left`** under **Anchor to Usage "% left"** — it anchors immediately, automatically estimates your real pool ceiling when usage is `≥ 8%` on full cycles (skipping 1-point extrapolation on mid-cycle alt accounts so presets stay accurate), and refines the slope on subsequent entries in the same cycle.
 

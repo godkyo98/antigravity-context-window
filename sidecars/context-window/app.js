@@ -63,6 +63,7 @@
       w7SyncLabel: 'Đồng bộ "Resets in" tuần (theo Usage):',
       r5Note: 'Gemini Models · tổng hợp từ log local trong chu kỳ 5h (Claude/GPT tách riêng).',
       w7Note: 'Gemini Models · tổng hợp từ log local trong chu kỳ 7 ngày (Claude/GPT tách riêng).',
+      w7NoteFree: 'Gemini Models · gói Free chỉ có hạn mức tuần (không có 5h và Claude/GPT).',
       r5NoteCgpt: 'Claude / GPT · tổng hợp từ log local trong chu kỳ 5h (Gemini tách riêng).',
       w7NoteCgpt: 'Claude / GPT · tổng hợp từ log local trong chu kỳ 7 ngày (Gemini tách riêng).',
       poolGemini: 'Gemini',
@@ -105,13 +106,13 @@
       onboardKicker: 'Thiết lập lần đầu',
       onboardTitle: 'Chọn gói tài khoản Antigravity',
       onboardDesc: 'Chọn đúng gói trong mục Models & Usage để đặt sẵn mốc 5h & Tuần. Vào trong rồi bạn có thể đồng bộ hoặc chỉnh lại bất cứ lúc nào.',
-      planTagFree: '1× Cơ bản',
-      planFreeLimits: 'Tuần: 10M · Không 5h',
-      planTagPlus: '2× Free',
+      planTagFree: 'Cơ bản',
+      planFreeLimits: 'Tuần: ~1M · Không 5h & C/GPT',
+      planTagPlus: 'Ước lượng',
       planPlusLimits: '5h: 5M · Tuần: 20M',
-      planTagPro: '4× Free',
-      planProLimits: '5h: 10M · Tuần: 40M',
-      planTagUltra: '5× Pro',
+      planTagPro: 'Đã đo thực tế',
+      planProLimits: '5h: 10M · Tuần: 40M (~38M)',
+      planTagUltra: '5× Pro (ước lượng)',
       planUltraLimits: '5h: 50M · Tuần: 200M',
       chatStripLabel: 'Context chat',
       cycleShareLabel: 'chu kỳ',
@@ -185,6 +186,7 @@
       w7SyncLabel: 'Sync weekly "Resets in" (from Usage):',
       r5Note: 'Gemini Models · aggregated from local logs in this 5h cycle (Claude/GPT excluded).',
       w7Note: 'Gemini Models · aggregated from local logs in this 7-day cycle (Claude/GPT excluded).',
+      w7NoteFree: 'Gemini Models · Free plan is Weekly-only (no 5h limit or Claude/GPT).',
       r5NoteCgpt: 'Claude / GPT · aggregated from local logs in this 5h cycle (Gemini excluded).',
       w7NoteCgpt: 'Claude / GPT · aggregated from local logs in this 7-day cycle (Gemini excluded).',
       poolGemini: 'Gemini',
@@ -227,13 +229,13 @@
       onboardKicker: 'First-time Setup',
       onboardTitle: 'Choose your Antigravity Plan',
       onboardDesc: 'Select the plan shown in Models & Usage to prefill 5h & Weekly limits. Once inside, you can sync or calibrate anytime.',
-      planTagFree: '1× Free',
-      planFreeLimits: 'Weekly: 10M · No 5h limit',
-      planTagPlus: '2× Free',
+      planTagFree: 'Basic',
+      planFreeLimits: 'Weekly: ~1M · No 5h & C/GPT',
+      planTagPlus: 'Estimated',
       planPlusLimits: '5h: 5M · Weekly: 20M',
-      planTagPro: '4× Free',
-      planProLimits: '5h: 10M · Weekly: 40M',
-      planTagUltra: '5× Pro',
+      planTagPro: 'Measured',
+      planProLimits: '5h: 10M · Weekly: 40M (~38M)',
+      planTagUltra: '5× Pro (est.)',
       planUltraLimits: '5h: 50M · Weekly: 200M',
       chatStripLabel: 'Chat Context',
       cycleShareLabel: 'of cycle',
@@ -284,6 +286,15 @@
         return 'gemini';
       }
     })(),
+    preferredFamily: (() => {
+      try {
+        const f = sessionStorage.getItem('cw_view_family');
+        return f === 'claude_gpt' ? 'claude_gpt' : 'gemini';
+      } catch {
+        return 'gemini';
+      }
+    })(),
+    planHasClaudeGpt: true,
     r5Tab: 'convs',    // 'convs' | 'models'
     lang: 'vi',
     theme: (() => {
@@ -479,7 +490,8 @@
     }
 
     const has5h = data?.has5h !== false && data?.prefs?.plan !== 'free';
-    const fam = data?.activeFamily === 'claude_gpt' ? 'claude_gpt' : 'gemini';
+    const hasCgpt = data?.hasClaudeGpt !== false && data?.prefs?.plan !== 'free';
+    const fam = hasCgpt && data?.activeFamily === 'claude_gpt' ? 'claude_gpt' : 'gemini';
     const slot5 = fam === 'claude_gpt' ? (data?.c5h || data?.q5h) : data?.q5h;
     const slot7 = fam === 'claude_gpt' ? (data?.c7d || data?.q7d) : data?.q7d;
     const l5 = $('mini-5h-label');
@@ -593,7 +605,8 @@
       const q = activeChat?.quota;
       if (q) {
         const qHas5h = q.has5h !== false && prefs?.plan !== 'free';
-        const isCgpt = q.family === 'claude_gpt';
+        const qHasCgpt = q.hasClaudeGpt !== false && prefs?.plan !== 'free';
+        const isCgpt = qHasCgpt && q.family === 'claude_gpt';
         const prefix = qHas5h ? (isCgpt ? 'C·5h' : '5h') : (isCgpt ? 'C·7d' : '7d');
         const qPct = Number(qHas5h ? q.pct5h : q.pct7d) || 0;
         const qLvl = qPct >= 50 ? 'crit' : qPct >= 25 ? 'warn' : '';
@@ -679,15 +692,25 @@
         btn.classList.toggle('active', btn.dataset.plan === plan.id);
       });
       const has5h = plan.has5h !== false;
+      const hasCgpt = plan.hasClaudeGpt !== false;
       const prevHas5h = state.planHas5h;
+      const prevHasCgpt = state.planHasClaudeGpt;
       state.planHas5h = has5h;
+      state.planHasClaudeGpt = hasCgpt;
       $('view-tab-5h')?.classList.toggle('hidden', !has5h);
-      if (!has5h && state.viewScope !== '7d') {
-        switchViewScope('7d', { preservePreferred: true });
+      $('pool-switcher')?.classList.toggle('hidden', !hasCgpt);
+      const dropCgpt = !hasCgpt && state.family !== 'gemini';
+      const drop5h = !has5h && state.viewScope !== '7d';
+      if (dropCgpt || drop5h) {
+        if (dropCgpt) switchPoolFamily('gemini', { preservePreferred: true, skipPoll: drop5h });
+        if (drop5h) switchViewScope('7d', { preservePreferred: true });
         return;
       }
-      if (has5h && !prevHas5h && state.preferredScope === '5h' && state.viewScope !== '5h') {
-        switchViewScope('5h', { preservePreferred: true });
+      const restoreCgpt = hasCgpt && !prevHasCgpt && state.preferredFamily === 'claude_gpt' && state.family !== 'claude_gpt';
+      const restore5h = has5h && !prevHas5h && state.preferredScope === '5h' && state.viewScope !== '5h';
+      if (restoreCgpt || restore5h) {
+        if (restoreCgpt) switchPoolFamily('claude_gpt', { preservePreferred: true, skipPoll: restore5h });
+        if (restore5h) switchViewScope('5h', { preservePreferred: true });
         return;
       }
     }
@@ -697,9 +720,10 @@
     $('r5-pct').textContent = `${Math.min(999, reference.pct).toFixed(1)}% · ~${estLeft.toFixed(0)}% ${t.leftEstSuffix}`;
     $('r5-target').textContent = fmtCompact(reference.targetTokens);
 
+    const noteHasCgpt = plan?.hasClaudeGpt !== false && prefs?.plan !== 'free';
     $('r5-note').textContent = isCgpt
       ? (is7d ? t.w7NoteCgpt : t.r5NoteCgpt)
-      : (is7d ? t.w7Note : t.r5Note);
+      : (is7d ? (noteHasCgpt ? t.w7Note : t.w7NoteFree) : t.r5Note);
     $('r5-in-label').textContent = is7d ? t.w7InLabel : t.r5InLabel;
     $('r5-out-label').textContent = is7d ? t.w7OutLabel : t.r5OutLabel;
     $('r5-cache-label').textContent = is7d ? t.w7CacheLabel : t.r5CacheLabel;
@@ -786,7 +810,7 @@
     const poolWord = isCgpt ? 'Claude/GPT' : 'Gemini';
     $('r5-in-sub').textContent = `${poolWord} Uncached`;
     const sepNote = $('r5-separate-note');
-    if (otherFam?.requests > 0) {
+    if (noteHasCgpt && otherFam?.requests > 0) {
       sepNote.textContent = isCgpt
         ? t.separateNoteGemini(fmtCompact(otherFam.effectiveTokens), otherFam.requests)
         : t.separateNote(fmtCompact(otherFam.effectiveTokens), otherFam.requests);
@@ -1111,19 +1135,25 @@
     $('view-tab-5h').setAttribute('aria-selected', String(state.viewScope === '5h'));
     $('view-tab-7d').setAttribute('aria-selected', String(state.viewScope === '7d'));
     syncSettingsScope();
-    pollWindow(state.viewScope, state.family);
+    if (!opts.skipPoll) pollWindow(state.viewScope, state.family);
   }
 
-  function switchPoolFamily(fam) {
-    state.family = fam === 'claude_gpt' ? 'claude_gpt' : 'gemini';
-    try { sessionStorage.setItem('cw_view_family', state.family); } catch {}
+  function switchPoolFamily(fam, opts = {}) {
+    const hasCgpt = state.planHasClaudeGpt !== false;
+    const nextFam = !hasCgpt ? 'gemini' : (fam === 'claude_gpt' ? 'claude_gpt' : 'gemini');
+    if (!opts.preservePreferred && (hasCgpt || fam === 'gemini')) {
+      state.preferredFamily = nextFam;
+      try { sessionStorage.setItem('cw_view_family', state.preferredFamily); } catch {}
+    }
+    state.family = nextFam;
     const isCgpt = state.family === 'claude_gpt';
+    $('pool-switcher')?.classList.toggle('hidden', !hasCgpt);
     $('pool-tab-gemini')?.classList.toggle('active', !isCgpt);
     $('pool-tab-cgpt')?.classList.toggle('active', isCgpt);
     $('pool-tab-gemini')?.setAttribute('aria-selected', String(!isCgpt));
     $('pool-tab-cgpt')?.setAttribute('aria-selected', String(isCgpt));
     syncSettingsScope();
-    pollWindow(state.viewScope, state.family);
+    if (!opts.skipPoll) pollWindow(state.viewScope, state.family);
   }
 
   function checkHotReload(res) {
