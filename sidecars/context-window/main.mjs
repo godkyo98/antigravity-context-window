@@ -140,12 +140,14 @@ const DEFAULT_PREFS = {
   cycleResetAtMs: 0,
   weeklyTarget: PLAN_PRESETS.pro.target7d,
   weeklyResetAtMs: 0,
+  weeklyCutoffMs: 0,
   cal5h: null,
   cal7d: null,
   cgpt5hTarget: PLAN_PRESETS.pro.cgpt5h,
   cgptCycleResetAtMs: 0,
   cgptWeeklyTarget: PLAN_PRESETS.pro.cgpt7d,
   cgptWeeklyResetAtMs: 0,
+  cgptWeeklyCutoffMs: 0,
   cgptCal5h: null,
   cgptCal7d: null,
   bgImage: '',
@@ -161,12 +163,14 @@ const ACCOUNT_QUOTA_KEYS = [
   'cycleResetAtMs',
   'weeklyTarget',
   'weeklyResetAtMs',
+  'weeklyCutoffMs',
   'cal5h',
   'cal7d',
   'cgpt5hTarget',
   'cgptCycleResetAtMs',
   'cgptWeeklyTarget',
   'cgptWeeklyResetAtMs',
+  'cgptWeeklyCutoffMs',
   'cgptCal5h',
   'cgptCal7d',
 ];
@@ -224,12 +228,14 @@ function sanitizeAccountProfile(id, raw, fallbackQuota = DEFAULT_PREFS) {
     cycleResetAtMs: pickResetNum(raw?.cycleResetAtMs),
     weeklyTarget: pickTargetNum(raw?.weeklyTarget, pPreset.target7d),
     weeklyResetAtMs: pickResetNum(raw?.weeklyResetAtMs),
+    weeklyCutoffMs: pickResetNum(raw?.weeklyCutoffMs),
     cal5h: sanitizeCal(raw?.cal5h),
     cal7d: sanitizeCal(raw?.cal7d),
     cgpt5hTarget: pickTargetNum(raw?.cgpt5hTarget, pPreset.cgpt5h),
     cgptCycleResetAtMs: pickResetNum(raw?.cgptCycleResetAtMs),
     cgptWeeklyTarget: pickTargetNum(raw?.cgptWeeklyTarget, pPreset.cgpt7d),
     cgptWeeklyResetAtMs: pickResetNum(raw?.cgptWeeklyResetAtMs),
+    cgptWeeklyCutoffMs: pickResetNum(raw?.cgptWeeklyCutoffMs),
     cgptCal5h: sanitizeCal(raw?.cgptCal5h),
     cgptCal7d: sanitizeCal(raw?.cgptCal7d),
     spans: sanitizeSpans(raw?.spans, 0),
@@ -279,12 +285,14 @@ function loadPrefs() {
       cycleResetAtMs: pickResetNum(parsed?.cycleResetAtMs),
       weeklyTarget: pickTargetNum(parsed?.weeklyTarget, PLAN_PRESETS[plan]?.target7d || PLAN_PRESETS.pro.target7d),
       weeklyResetAtMs: pickResetNum(parsed?.weeklyResetAtMs),
+      weeklyCutoffMs: pickResetNum(parsed?.weeklyCutoffMs),
       cal5h: sanitizeCal(parsed?.cal5h),
       cal7d: sanitizeCal(parsed?.cal7d),
       cgpt5hTarget: pickTargetNum(parsed?.cgpt5hTarget, PLAN_PRESETS[plan]?.cgpt5h || PLAN_PRESETS.pro.cgpt5h),
       cgptCycleResetAtMs: pickResetNum(parsed?.cgptCycleResetAtMs),
       cgptWeeklyTarget: pickTargetNum(parsed?.cgptWeeklyTarget, PLAN_PRESETS[plan]?.cgpt7d || PLAN_PRESETS.pro.cgpt7d),
       cgptWeeklyResetAtMs: pickResetNum(parsed?.cgptWeeklyResetAtMs),
+      cgptWeeklyCutoffMs: pickResetNum(parsed?.cgptWeeklyCutoffMs),
       cgptCal5h: sanitizeCal(parsed?.cgptCal5h),
       cgptCal7d: sanitizeCal(parsed?.cgptCal7d),
     };
@@ -358,10 +366,19 @@ function savePrefs(patch) {
     if (patch?.[rKey] !== undefined && Number.isFinite(val) && val >= 0) return Math.round(val);
     return curAcc[rKey];
   };
-  const resolveCal = (cKey, rKey, pKey) => {
+  const resolveCutoff = (cKey, rKey) => {
+    if (patch?.[cKey] !== undefined) {
+      const val = Number(patch[cKey]);
+      return Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
+    }
+    const resetShifted = patch?.[rKey] !== undefined && Math.abs((Number(patch[rKey]) || 0) - curAcc[rKey]) > 120_000;
+    return resetShifted ? 0 : (Number(curAcc[cKey]) || 0);
+  };
+  const resolveCal = (cKey, rKey, pKey, cutKey = null) => {
     if (patch?.[cKey] !== undefined) return sanitizeCal(patch[cKey]);
     const resetShifted = patch?.[rKey] !== undefined && Math.abs((Number(patch[rKey]) || 0) - curAcc[rKey]) > 120_000;
-    return (preset?.[pKey] || resetShifted) ? null : curAcc[cKey];
+    const cutShifted = Boolean(cutKey && patch?.[cutKey] !== undefined && Math.abs((Number(patch[cutKey]) || 0) - (Number(curAcc[cutKey]) || 0)) > 120_000);
+    return (preset?.[pKey] || resetShifted || cutShifted) ? null : curAcc[cKey];
   };
   nextAccounts[activeId] = {
     ...curAcc,
@@ -376,14 +393,16 @@ function savePrefs(patch) {
     cycleResetAtMs: resolveReset('cycleResetAtMs'),
     weeklyTarget: resolveTarget('weeklyTarget', 'target7d'),
     weeklyResetAtMs: resolveReset('weeklyResetAtMs'),
+    weeklyCutoffMs: resolveCutoff('weeklyCutoffMs', 'weeklyResetAtMs'),
     cal5h: resolveCal('cal5h', 'cycleResetAtMs', 'target5h'),
-    cal7d: resolveCal('cal7d', 'weeklyResetAtMs', 'target7d'),
+    cal7d: resolveCal('cal7d', 'weeklyResetAtMs', 'target7d', 'weeklyCutoffMs'),
     cgpt5hTarget: resolveTarget('cgpt5hTarget', 'cgpt5h'),
     cgptCycleResetAtMs: resolveReset('cgptCycleResetAtMs'),
     cgptWeeklyTarget: resolveTarget('cgptWeeklyTarget', 'cgpt7d'),
     cgptWeeklyResetAtMs: resolveReset('cgptWeeklyResetAtMs'),
+    cgptWeeklyCutoffMs: resolveCutoff('cgptWeeklyCutoffMs', 'cgptWeeklyResetAtMs'),
     cgptCal5h: resolveCal('cgptCal5h', 'cgptCycleResetAtMs', 'cgpt5h'),
-    cgptCal7d: resolveCal('cgptCal7d', 'cgptWeeklyResetAtMs', 'cgpt7d'),
+    cgptCal7d: resolveCal('cgptCal7d', 'cgptWeeklyResetAtMs', 'cgpt7d', 'cgptWeeklyCutoffMs'),
   };
   const next = mirrorActiveAccount({
     lang: patch?.lang === 'en' ? 'en' : patch?.lang === 'vi' ? 'vi' : cur.lang,
@@ -794,10 +813,16 @@ function computeChatMetrics(parsed, prefs) {
   };
 }
 
+function effectiveCycleCutoff(spec, prefs, storedResetAt) {
+  const raw = storedResetAt - spec.windowMs;
+  const ov = spec.cutoffKey ? (Number(prefs?.[spec.cutoffKey]) || 0) : 0;
+  return ov > raw && ov <= storedResetAt ? ov : raw;
+}
+
 function resolveReadOnlyCutoff(spec, prefs, now) {
   const storedReset = Number(prefs?.[spec.resetKey]) || 0;
   const spans = activeAccountSpans(prefs);
-  if (storedReset > now) return storedReset - spec.windowMs;
+  if (storedReset > now) return effectiveCycleCutoff(spec, prefs, storedReset);
   if (storedReset > 0) {
     const times = collectStepTimestampsSince(storedReset, now, spec.family, spans);
     let cursor = storedReset;
@@ -1056,6 +1081,7 @@ function poolSpec(kind, family = 'gemini') {
       kind: normKind,
       family: 'claude_gpt',
       resetKey: normKind === '7d' ? 'cgptWeeklyResetAtMs' : 'cgptCycleResetAtMs',
+      cutoffKey: normKind === '7d' ? 'cgptWeeklyCutoffMs' : null,
       targetKey: normKind === '7d' ? 'cgptWeeklyTarget' : 'cgpt5hTarget',
       calKey: normKind === '7d' ? 'cgptCal7d' : 'cgptCal5h',
       presetKey: normKind === '7d' ? 'cgpt7d' : 'cgpt5h',
@@ -1066,6 +1092,7 @@ function poolSpec(kind, family = 'gemini') {
     ...base,
     kind: normKind,
     family: 'gemini',
+    cutoffKey: normKind === '7d' ? 'weeklyCutoffMs' : null,
     calKey: normKind === '7d' ? 'cal7d' : 'cal5h',
     presetKey: normKind === '7d' ? 'target7d' : 'target5h',
   };
@@ -1264,7 +1291,7 @@ function resolveWindowBounds(kind, spec, prefs, now) {
   }
   if (storedResetAt > now) {
     return {
-      cutoff: storedResetAt - spec.windowMs,
+      cutoff: effectiveCycleCutoff(spec, prefs, storedResetAt),
       windowEnd: storedResetAt,
       isSyncedCycle: true,
       awaitingFirstTurn: false,
@@ -1275,7 +1302,7 @@ function resolveWindowBounds(kind, spec, prefs, now) {
   // Previous cycle expired (now >= storedResetAt).
   // Archive the completed cycle into quota-history.json before rolling.
   const spans = activeAccountSpans(prefs);
-  recordCycleHistory(kind, storedResetAt - spec.windowMs, storedResetAt, prefs, 'auto_reset', now, spec.family, spans);
+  recordCycleHistory(kind, effectiveCycleCutoff(spec, prefs, storedResetAt), storedResetAt, prefs, 'auto_reset', now, spec.family, spans);
 
   // Antigravity starts the next fixed cycle on the FIRST request after reset (owned by this account).
   const times = collectStepTimestampsSince(storedResetAt, now, spec.family, spans);
@@ -1296,8 +1323,11 @@ function resolveWindowBounds(kind, spec, prefs, now) {
   const calKey = spec.calKey;
   const nextResetVal = awaiting ? cursor : newEnd;
   let updatedPrefs = prefs;
-  if (nextResetVal !== storedResetAt || prefs[calKey]) {
-    updatedPrefs = savePrefs({ [spec.resetKey]: nextResetVal, [calKey]: null });
+  const hasCutoffOv = Boolean(spec.cutoffKey && Number(prefs[spec.cutoffKey]) > 0);
+  if (nextResetVal !== storedResetAt || prefs[calKey] || hasCutoffOv) {
+    const patch = { [spec.resetKey]: nextResetVal, [calKey]: null };
+    if (spec.cutoffKey && hasCutoffOv) patch[spec.cutoffKey] = 0;
+    updatedPrefs = savePrefs(patch);
   }
 
   return {
