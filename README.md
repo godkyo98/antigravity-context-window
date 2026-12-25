@@ -24,7 +24,7 @@ Clone into your global Antigravity plugins directory:
 Then open **Customizations → Plugins** in Antigravity, ensure **Context Window** is enabled, and open **Context Window** from the **`+` / Toggle** menu in the top-right Auxiliary Pane.
 
 ## Notes on Plans & Calibration
-Antigravity does not expose a local API for server-side account quota percentages. On first launch (or anytime in **Settings (`⚙`)**), select the plan matching your **Models & Usage** page to prefill estimated reference targets in effective tokens (`uncached input + output`):
+Antigravity does not expose a local API for server-side account quota percentages. On first launch (or anytime in **Settings (`⚙`)**), select the plan matching your **Settings > Agent > Usage** page to prefill estimated reference targets in effective tokens (`uncached input + output`):
 
 | Plan | Gemini 5h | Gemini 7d | Claude/GPT 5h | Claude/GPT 7d | Notes |
 | --- | ---: | ---: | ---: | ---: | --- |
